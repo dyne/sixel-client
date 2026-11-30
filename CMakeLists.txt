@@ -28,7 +28,7 @@ if(SIXEL_SANITIZERS)
   target_link_options(sixel-core PUBLIC -fsanitize=address,undefined)
 endif()
 
-option(SIXEL_DESKTOP "Build the SDL3 replay client" ON)
+option(SIXEL_DESKTOP "Build the SDL3 terminal client" ON)
 option(SIXEL_SSH_TESTS "Run isolated Linux OpenSSH transport integration tests" OFF)
 if(SIXEL_SSH_TESTS AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   message(FATAL_ERROR "SIXEL_SSH_TESTS requires Linux")
@@ -83,7 +83,7 @@ if(SIXEL_DESKTOP)
     target_link_libraries(sixel-desktop PRIVATE m)
   endif()
   target_compile_options(sixel-desktop PRIVATE ${sixel_warnings})
-  add_executable(sixel-client src/main.c)
+  add_executable(sixel-client src/main.c src/sdl/connect.c)
   target_link_libraries(sixel-client PRIVATE sixel-desktop sixel-ssh)
   target_compile_definitions(sixel-client PRIVATE
     SIXEL_FONT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/DejaVuSansMono.ttf"
@@ -132,6 +132,9 @@ if(BUILD_TESTING)
         add_test(NAME ssh-gui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ssh_gui.py"
           "$<TARGET_FILE:sixel-client>" "${CMAKE_CURRENT_BINARY_DIR}/ssh-gui-evidence")
         set_tests_properties(ssh-gui PROPERTIES TIMEOUT 20)
+        add_test(NAME ssh-connection-form COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_connect.py"
+          "$<TARGET_FILE:sixel-client>" "${CMAKE_CURRENT_BINARY_DIR}/connection-form-evidence")
+        set_tests_properties(ssh-connection-form PROPERTIES TIMEOUT 65)
       endif()
       add_test(NAME sdl-matrix COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sdl.py"
         "$<TARGET_FILE:sixel-sdl-scenario>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"

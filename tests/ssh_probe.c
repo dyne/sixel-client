@@ -32,7 +32,7 @@ static void receive(void *user,const void *bytes,size_t length)
 int main(int argc,char **argv)
 {
     if(argc!=8)return 2;
-    st_ssh_config cfg={argv[1],argv[2],argv[4],argv[5],atoi(argv[3]),atoi(argv[6]),{46,114,800,600}};
+    st_ssh_config cfg={argv[1],argv[2],argv[4],argv[5],atoi(argv[3]),atoi(argv[6]),{46,114,800,600},NULL};
     probe p={0};p.ssh=st_ssh_create(&cfg);if(!p.ssh)return 3;
     st_sixel_config geometry={46,114,7,13,256,2048,1024,128u*1024u*1024u};
     p.vt=st_vt_create(&geometry,st_ssh_output,p.ssh);p.capture=fopen(argv[7],"w+b");

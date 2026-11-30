@@ -4,8 +4,9 @@ A SIXEL terminal client for Linux and Windows. The streaming decoder and
 indexed image/palette core match the captured xterm profiles. A streaming
 headless VT host provides text cells, SIXEL dispatch, capability replies and
 terminal input encoding. The SDL3 desktop client replays local VT files with
-text, graphics and input. It also connects one authenticated SSH PTY using
-an explicit identity and enrolled host/port key; see [SSH setup](docs/ssh.md).
+text, graphics and input. Launch it without arguments to open the SSH
+connection form. It can start an interactive shell or run a command using a
+private key and an enrolled host key. See [SSH setup](docs/ssh.md).
 The [Linux desktop workflow](docs/linux-workflow.md) and
 [Linux bundle recipe](docs/linux-delivery.md) cover si and Xsixel/Window Maker.
 
@@ -22,9 +23,11 @@ RGB composition with a caller-supplied glyph painter; see the
 Download and extract `sixel-client-windows-x86_64.zip` from the
 [latest release](https://github.com/dyne/sixel-client/releases/latest).
 Keep the extracted directory together so the client can find its font.
-Run it from PowerShell with a VT capture or an SSH destination.
+Run it from PowerShell without arguments for the connection form, or pass a
+VT capture or SSH destination.
 
 ```powershell
+.\sixel-client\bin\sixel-client.exe
 .\sixel-client\bin\sixel-client.exe --replay C:\captures\session.bin
 .\sixel-client\bin\sixel-client.exe user@host --identity "$env:USERPROFILE\.ssh\id_ed25519" --known-hosts "$env:USERPROFILE\.ssh\known_hosts"
 ```
@@ -39,6 +42,7 @@ build, and install commands.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
+./build/sixel-client
 ./build/sixel-client --replay tests/fixtures/producers/still-caption/host.bin
 ```
 

@@ -1,8 +1,23 @@
-# Linux SSH PTY
+# SSH connections
 
 The desktop build requires libssh2 development headers and its runtime library
 (tested: Debian libssh2 1.11.1, OpenSSL backend). The portable headless build
 still needs no network library. Existing replay arguments continue to work.
+
+## Connection form
+
+Run `sixel-client` without arguments to open the form. Enter the host, remote
+username, and port, then point the form at your private key and OpenSSH
+`known_hosts` file. The default paths are `~/.ssh/id_ed25519` and
+`~/.ssh/known_hosts`. File paths starting with `~/` resolve from your home
+directory. These fields stay filled while this instance is open.
+
+Leave **Command** empty for an interactive shell. Enter a command such as
+`uname -a` to run it on the remote host. The terminal keeps the output visible
+after the command exits and shows the exit status in the window title. Close
+the terminal window to return to the connection form.
+
+## Command line
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -11,15 +26,17 @@ cmake --build build --config Release
   --known-hosts /absolute/path/known_hosts --port 2222 --compress
 ```
 
-This first authentication path supports an unencrypted OpenSSH-format Ed25519
-private key in an explicitly selected file. That exact format/type was tested
-against OpenSSH. The client does not prompt for passphrases or passwords, use
-an agent, read SSH config or choose a default identity. Keep private identity
-files readable only by their owner. User and hostname are required; port
-defaults to 22. Hostnames and numeric IPv4/IPv6 addresses are resolved before
-opening the window. Subsequent connection attempts and SSH setup are
-nonblocking, with a 30-second setup deadline; resolved addresses are tried in
-order. DNS resolution itself uses the system's synchronous resolver.
+Add `--command 'uname -a'` to run one remote command. This returns the remote
+exit status. Use `--record-host FILE` to save the resulting VT stream.
+
+The client supports an unencrypted OpenSSH-format Ed25519 private key in a
+selected file. This format was tested against OpenSSH. Keep private key files
+readable only by their owner. The form and CLI use key-file authentication.
+User and host are required, and the port defaults to 22. The form resolves
+hostnames on a worker so the window can be closed during lookup. Direct CLI
+connections resolve before opening a window. Connection attempts and SSH
+setup are nonblocking, with a 30-second setup deadline and resolved addresses
+tried in order.
 
 Enroll the server's independently verified public host key in the explicit
 OpenSSH known_hosts file before connecting. The client never adds entries.
@@ -42,10 +59,10 @@ Each event-loop iteration makes a nonblocking SSH step and reads at most
 16 KiB. Outgoing bytes use one ordered 1 MiB bounded queue; a pending
 [short write](https://libssh2.org/libssh2_channel_write_ex.html) keeps its
 buffer address and length unchanged across EAGAIN. Exhaustion reports an error
-and disconnects rather than silently dropping input. Diagnostics go to stderr,
-outside the VT stream. EOF closes the desktop client; closing the window aborts
-the owned socket without waiting for a peer close handshake. An incomplete
-SIXEL frame at disconnect cannot stall the GUI.
+and disconnects rather than silently dropping input. Diagnostics stay outside
+the VT stream. Direct CLI connections close the window at EOF. Closing a live
+terminal aborts its socket without waiting for a peer close handshake. An
+incomplete SIXEL frame at disconnect cannot stall the GUI.
 
 `--compress` enables libssh2's compression negotiation before handshake,
 as required by [its session flag API](https://libssh2.org/libssh2_session_flag.html).
@@ -95,6 +112,8 @@ PTY behavior is not claimed for this restricted host.
 
 With `SIXEL_DESKTOP_TESTS=ON`, Xvfb and Python Xlib, CTest also checks native
 resize, expose and immediate window close while an owned loopback peer holds
-the SSH handshake, alongside the full existing SDL replay matrix. Evidence is
+the SSH handshake, alongside the SDL replay matrix. The connection-form test
+checks required fields, host-key refusal, command execution and exit status,
+and returning to the form. Evidence is
 native Linux X11 in a virtual desktop; physical-monitor and live si/Window
 Maker acceptance are separate workflow checks.
