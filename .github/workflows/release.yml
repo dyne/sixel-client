@@ -100,13 +100,24 @@ jobs:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
           sudo apt-get update
-          packages=(ninja-build pkg-config)
+          packages=(ccache ninja-build pkg-config)
           if [[ $TARGET_ARCH == x86_64 ]]; then
             packages+=(python3-xlib xvfb xauth)
           else
             packages+=(qemu-user)
           fi
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Cache Linux source downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/sixel-sources
+          key: linux-sources-v1-${{ hashFiles('tools/static-sources.txt', 'tools/static-notices.txt') }}
+      - name: Restore Linux compiler cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/sixel-ccache
+          key: linux-ccache-v1-${{ matrix.arch }}-${{ matrix.sha256 }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/*.c', 'tools/build-static-linux.sh', 'tools/static-sources.txt') }}-${{ needs.version.outputs.version }}
+          restore-keys: linux-ccache-v1-${{ matrix.arch }}-${{ matrix.sha256 }}-
       - uses: dyne/musl-action@fe1d1871b096824ddb7aa158f68dd63dabdc9586
         id: musl
         with:
@@ -119,8 +130,15 @@ jobs:
           CXX: ${{ steps.musl.outputs.CXX }}
           VERSION: ${{ needs.version.outputs.version }}
           SIXEL_TEST_X11: '1'
+          SIXEL_STATIC_SOURCES: ${{ runner.temp }}/sixel-sources
+          CCACHE_DIR: ${{ runner.temp }}/sixel-ccache
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 400M
           PYTHONPATH: /usr/lib/python3/dist-packages
-        run: bash tools/build-static-linux.sh "$RUNNER_TEMP/static" "$VERSION" "$RUNNER_TEMP/release"
+        run: |
+          ccache --zero-stats
+          bash tools/build-static-linux.sh "$RUNNER_TEMP/static" "$VERSION" "$RUNNER_TEMP/release"
+          ccache --show-stats
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-linux-${{ matrix.arch }}
@@ -148,12 +166,27 @@ jobs:
           ref: 9eec002df1cd109f8f104cd966a763daf9751489 # 2026.10.16, matches vcpkg.json
           path: vcpkg
           persist-credentials: false
+      - name: Identify the Windows runner image
+        id: image
+        run: '"version=$env:ImageVersion" >> $env:GITHUB_OUTPUT'
+      - name: Cache vcpkg libraries and downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-cache
+            ${{ runner.temp }}/vcpkg-downloads
+          key: windows-vcpkg-v1-${{ env.VCPKG_TARGET_TRIPLET }}-${{ hashFiles('vcpkg.json', 'tools/vcpkg-triplets/*.cmake') }}-${{ steps.image.outputs.version }}
+          restore-keys: windows-vcpkg-v1-${{ env.VCPKG_TARGET_TRIPLET }}-
       - name: Build and test with MSVC
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $build = Join-Path $env:RUNNER_TEMP build
+          $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:RUNNER_TEMP 'vcpkg-cache'
+          $env:VCPKG_DOWNLOADS = Join-Path $env:RUNNER_TEMP 'vcpkg-downloads'
+          $env:VCPKG_BINARY_SOURCES = 'clear;default,readwrite'
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE, $env:VCPKG_DOWNLOADS | Out-Null
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $visualStudio) { throw 'MSVC installation not found' }

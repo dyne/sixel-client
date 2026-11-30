@@ -27,6 +27,11 @@ and rebuilds the same SDL3 version with its X11 backend enabled. It retains
 the SDK's SDL3_ttf and font stack. It also rebuilds the SDK's libssh2 version
 with zlib enabled to support SSH compression.
 
+CI reuses checksum-verified source archives and restores ccache for the pinned
+SDK. The build script uses ccache when available for X.Org, SDL3, libssh2, and
+the client. Set SIXEL_USE_CCACHE=0 to disable it, or set SIXEL_STATIC_SOURCES
+to reuse the verified source downloads across local builds.
+
 Run the same recipe with a fresh, writable extraction of the pinned SDK:
 
 ```sh
