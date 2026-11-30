@@ -59,6 +59,7 @@ while read -r digest url; do
     dependency="$work/sources/$name"
     case "$name" in
         SDL3-*) sdl_source=$dependency ;;
+        libssh2-*) ssh_source=$dependency ;;
         *)
             (
                 cd -- "$dependency"
@@ -104,6 +105,13 @@ cmake -S "$sdl_source" -B "$work/sdl" "${cmake_sdk[@]}" \
 grep -q '^#define SDL_VIDEO_DRIVER_X11 1$' "$work/sdl/include-config-release/build_config/SDL_build_config.h"
 cmake --build "$work/sdl" --parallel "$jobs"
 cmake --install "$work/sdl"
+
+cmake -S "$ssh_source" -B "$work/libssh2" "${cmake_sdk[@]}" \
+    "-DCMAKE_INSTALL_PREFIX=$sdk_prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
+    -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_USE_STATIC_LIBS=ON -DENABLE_ZLIB_COMPRESSION=ON
+cmake --build "$work/libssh2" --parallel "$jobs"
+cmake --install "$work/libssh2"
 
 desktop_tests=OFF
 build_tests=OFF

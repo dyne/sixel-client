@@ -25,7 +25,8 @@ GitHub Actions installs a checksum-pinned Dyne musl SDK via
 [`dyne/musl-action`](https://github.com/dyne/musl-action). The SDK's SDL3 profile
 is headless. The build adds static X.Org dependencies to the isolated SDK
 and rebuilds the same SDL3 version with its X11 backend enabled. It retains
-the SDK's SDL3_ttf, font stack, and libssh2.
+the SDK's SDL3_ttf and font stack. It also rebuilds the SDK's libssh2 version
+with zlib enabled to support SSH compression.
 
 Run the same recipe with a fresh, writable extraction of the pinned SDK:
 
