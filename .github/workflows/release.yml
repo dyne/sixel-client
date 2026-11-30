@@ -116,8 +116,8 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/sixel-ccache
-          key: linux-ccache-v1-${{ matrix.arch }}-${{ matrix.sha256 }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/*.c', 'tools/build-static-linux.sh', 'tools/static-sources.txt') }}-${{ needs.version.outputs.version }}
-          restore-keys: linux-ccache-v1-${{ matrix.arch }}-${{ matrix.sha256 }}-
+          key: linux-ccache-v2-${{ matrix.arch }}-${{ matrix.sha256 }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/*.c', 'tools/build-static-linux.sh', 'tools/static-sources.txt') }}-${{ needs.version.outputs.version }}
+          restore-keys: linux-ccache-v2-${{ matrix.arch }}-${{ matrix.sha256 }}-
       - uses: dyne/musl-action@fe1d1871b096824ddb7aa158f68dd63dabdc9586
         id: musl
         with:
@@ -136,6 +136,14 @@ jobs:
           CCACHE_MAXSIZE: 400M
           PYTHONPATH: /usr/lib/python3/dist-packages
         run: |
+          # The action verifies and relocates its SDK in a randomly named directory.
+          # ccache needs the compiler and sysroot paths to match across runners.
+          sdk=$(dirname -- "$(dirname -- "$(dirname -- "$CC")")")
+          stable_sdk="$RUNNER_TEMP/sixel-sdk"
+          mv -T -- "$sdk" "$stable_sdk"
+          export CC="$stable_sdk/gcc-musl/bin/${CC##*/}"
+          export CXX="$stable_sdk/gcc-musl/bin/${CXX##*/}"
+          export PATH="$stable_sdk/gcc-musl/bin:$PATH"
           ccache --zero-stats
           bash tools/build-static-linux.sh "$RUNNER_TEMP/static" "$VERSION" "$RUNNER_TEMP/release"
           ccache --show-stats
