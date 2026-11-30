@@ -175,7 +175,7 @@ jobs:
           path: |
             ${{ runner.temp }}/vcpkg-cache
             ${{ runner.temp }}/vcpkg-downloads
-          key: windows-vcpkg-v1-${{ env.VCPKG_TARGET_TRIPLET }}-${{ hashFiles('vcpkg.json', 'tools/vcpkg-triplets/*.cmake') }}-${{ steps.image.outputs.version }}
+          key: windows-vcpkg-v1-${{ env.VCPKG_TARGET_TRIPLET }}-${{ hashFiles('vcpkg.json', 'tools/vcpkg-triplets/*.cmake', 'vcpkg/scripts/vcpkg-tool-metadata.txt') }}-${{ steps.image.outputs.version }}
           restore-keys: windows-vcpkg-v1-${{ env.VCPKG_TARGET_TRIPLET }}-
       - name: Build and test with MSVC
         env:
@@ -186,14 +186,28 @@ jobs:
           $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:RUNNER_TEMP 'vcpkg-cache'
           $env:VCPKG_DOWNLOADS = Join-Path $env:RUNNER_TEMP 'vcpkg-downloads'
           $env:VCPKG_BINARY_SOURCES = 'clear;default,readwrite'
+          $env:VCPKG_DISABLE_METRICS = '1'
           New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE, $env:VCPKG_DOWNLOADS | Out-Null
+          $toolMetadata = ConvertFrom-StringData (Get-Content -Raw 'vcpkg/scripts/vcpkg-tool-metadata.txt')
+          $toolTag = $toolMetadata.VCPKG_TOOL_RELEASE_TAG
+          $toolSha256 = '2a4ae1467b9e797964c60c919d057b9e5dc1ec03f4b9632c1150026db25201f2' # vcpkg.exe, 2026-09-26
+          $tool = Join-Path $env:VCPKG_DOWNLOADS "vcpkg-$toolTag-x64.exe"
+          if (!(Test-Path -LiteralPath $tool) -or (Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash -ne $toolSha256) {
+            # Use a fresh release redirect if a previous signed URL has expired.
+            $url = "https://github.com/microsoft/vcpkg-tool/releases/download/$toolTag/vcpkg.exe?run=$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+            curl.exe --fail --silent --show-error --location --retry 3 --retry-all-errors --connect-timeout 15 --max-time 120 --output "$tool.part" $url
+            if ((Get-FileHash -LiteralPath "$tool.part" -Algorithm SHA256).Hash -ne $toolSha256) {
+              throw "vcpkg.exe checksum mismatch for $toolTag"
+            }
+            Move-Item -LiteralPath "$tool.part" -Destination $tool -Force
+          }
+          Copy-Item -LiteralPath $tool -Destination 'vcpkg/vcpkg.exe' -Force
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $visualStudio) { throw 'MSVC installation not found' }
           Import-Module (Join-Path $visualStudio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $visualStudio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           Get-Command cl.exe -ErrorAction Stop
-          .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
           cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
             "-DCMAKE_TOOLCHAIN_FILE=$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" `
             "-DVCPKG_OVERLAY_TRIPLETS=$PWD/tools/vcpkg-triplets" `
