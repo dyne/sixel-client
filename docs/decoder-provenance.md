@@ -12,10 +12,15 @@ callback. Damage callbacks and `take_damage` return clipped pixel rectangles;
 palette redefinition may conservatively damage an entire affected image.
 
 `render_rgb` paints indexed layers in creation order over the caller's existing
-RGB888 framebuffer. Holes preserve the caller's base pixels. Keep that CPU
-framebuffer across presents, including image-slot recycling; it retains painted
-pixels whose old graphic metadata has been recycled. Clearing or rebuilding a
-text base is the host's responsibility. No font, window, X11, Xt or SDL type
+RGB888 framebuffer. Holes preserve the caller's base pixels. Recycled image
+pixels are retained internally as RGB plus creation serials, preserving layer
+order even when the recycled slot was not the oldest layer. A host can rebuild
+its text base without losing those pixels. Frozen retired pixels no longer own
+palette registers; live indexed images retain shared/private recolouring.
+Scroll refresh drops retired pixels, matching the pinned xterm reference's
+16-slot redraw behavior. Text erase removes both live and retired pixels.
+Viewport resize preserves top-left pixels; changing cell metrics drops retired
+pixels and updates live cell anchors. No font, window, X11, Xt or SDL type
 appears in the public API. Borrowed image views expose indices and percentage
 palettes for inspection and remain valid only until the next context mutation.
 
@@ -60,6 +65,12 @@ Default raster allocation is 1000×1000 indices per image, as in the reference
 setup. The library retains at most 16 image slots. Configurable dimensions are
 bounded to 4096×4096; an explicit indexed-storage budget defaults to 64 MiB.
 Allocation multiplication is checked before allocation, and storage is lazy.
+The viewport-sized retired backing uses eight bytes per pixel and counts
+against the same explicit storage budget. It is allocated only on recycling,
+grows within that budget, and never exceeds the geometry limits. A context
+rejects a new image at UINT32_MAX creation serials until cleared, rather than
+wrapping layer order. The desktop explicitly selects a 128 MiB budget and
+2048×1024 maximum rasters; the headless default dimensions/budget are unchanged.
 Recycling chooses the furthest-scrolled graphic, preferring the first physical
 slot on ties. There is no scrollback renderer: fully offscreen origins saturate
 at an offscreen sentinel, preventing long sessions from overflowing coordinates.

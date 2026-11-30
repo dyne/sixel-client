@@ -49,6 +49,7 @@ typedef struct {
     uint8_t palette[1024][3];
     int width, height, row, column, valid, private_colors;
     unsigned slot;
+    uint32_t serial;
 } image;
 
 struct st_sixel {
@@ -57,6 +58,9 @@ struct st_sixel {
     image *images[IMAGE_COUNT];
     unsigned count;
     size_t allocated;
+    uint64_t *retired;             /* creation serial plus frozen RGB */
+    int retired_width, retired_height;
+    uint32_t serial;
     uint8_t shared[1024][3];
     image *current;
     int private_colors, scrolling, scrolls_right;
@@ -126,7 +130,57 @@ void st_sixel_destroy(st_sixel *s)
         free(s->images[i]->pixels);
         free(s->images[i]);
     }
+    free(s->retired);
     free(s);
+}
+
+int st_sixel_resize(st_sixel *s, int rows, int columns, int cw, int ch)
+{
+    if (!s || rows < 1 || rows > 4096 || columns < 1 || columns > 4096 ||
+        cw < 1 || cw > 128 || ch < 1 || ch > 128 || rows * ch > 8192 || columns * cw > 8192)
+        return ST_SIXEL_INVALID;
+    if(s->retired && (cw != s->config.cell_width || ch != s->config.cell_height))
+        memset(s->retired,0,(size_t)s->retired_width*s->retired_height*sizeof(*s->retired));
+    s->config.rows = rows; s->config.columns = columns;
+    s->config.cell_width = cw; s->config.cell_height = ch;
+    /* Pixels outside a shrunken viewport must not reappear after growth. */
+    for (int y = 0; y < s->retired_height; ++y)
+        for (int x = 0; x < s->retired_width; ++x)
+            if (x >= columns * cw || y >= rows * ch) s->retired[(size_t)y * s->retired_width + x] = 0;
+    s->dirty = (st_sixel_rect){0};
+    damage(s, 0, 0, columns * cw, rows * ch);
+    return ST_SIXEL_OK;
+}
+
+static int retire_image(st_sixel *s, const image *g)
+{
+    int w = s->config.columns * s->config.cell_width, h = s->config.rows * s->config.cell_height;
+    if (w > s->retired_width || h > s->retired_height) {
+        int nw = MAX(w, s->retired_width), nh = MAX(h, s->retired_height);
+        size_t old = (size_t)s->retired_width * s->retired_height * sizeof(uint64_t);
+        size_t bytes = (size_t)nw * nh * sizeof(uint64_t);
+        if (bytes - old > s->config.max_bytes - s->allocated) return ST_SIXEL_LIMIT;
+        uint64_t *p = calloc((size_t)nw * nh, sizeof(*p));
+        if (!p) return ST_SIXEL_NOMEM;
+        for (int y = 0; y < s->retired_height; ++y)
+            memcpy(p + (size_t)y * nw, s->retired + (size_t)y * s->retired_width,
+                   (size_t)s->retired_width * sizeof(*p));
+        free(s->retired); s->retired = p; s->retired_width = nw; s->retired_height = nh;
+        s->allocated += bytes - old;
+    }
+    const uint8_t *palette = g->private_colors ? &g->palette[0][0] : &s->shared[0][0];
+    if (!g->valid) return ST_SIXEL_OK;
+    for (int y = 0; y < g->height; ++y) for (int x = 0; x < g->width; ++x) {
+        int dx = g->column * s->config.cell_width + x, dy = g->row * s->config.cell_height + y;
+        uint16_t reg = g->pixels[(size_t)y * s->config.max_width + x];
+        if (dx < 0 || dy < 0 || dx >= w || dy >= h || reg == ST_SIXEL_HOLE) continue;
+        size_t pos = (size_t)dy * s->retired_width + dx;
+        if ((s->retired[pos] >> 32) > g->serial) continue;
+        uint32_t rgb = 0;
+        for (int c = 0; c < 3; ++c) rgb |= (((unsigned)palette[(size_t)reg * 3 + c] * 65535u / 100u) >> 8) << (16 - c * 8);
+        s->retired[pos] = ((uint64_t)g->serial << 32) | rgb;
+    }
+    return ST_SIXEL_OK;
 }
 
 void st_sixel_set_private(st_sixel *s, int enabled) { if (s) s->private_colors = !!enabled; }
@@ -143,6 +197,12 @@ void st_sixel_scroll(st_sixel *s, int rows)
     floor = -(s->config.max_height / s->config.cell_height + 1);
     for (unsigned i = 0; i < s->count; ++i)
         s->images[i]->row = MAX(s->images[i]->row - rows, floor);
+    if (s->retired) {
+        /* Pinned xterm scroll refresh reconstructs its screen from the live
+         * indexed slots; pixels whose metadata was recycled do not survive.
+         * Ordinary presentation/expose keeps the persistent backing intact. */
+        memset(s->retired, 0, (size_t)s->retired_width * s->retired_height * sizeof(*s->retired));
+    }
     damage(s, 0, 0, s->config.columns * s->config.cell_width, s->config.rows * s->config.cell_height);
 }
 
@@ -161,9 +221,32 @@ void st_sixel_clear(st_sixel *s)
         free(s->images[i]);
     }
     s->count = 0;
+    s->serial = 0;
+    free(s->retired); s->retired = NULL; s->retired_width = s->retired_height = 0;
     s->allocated = 0;
     s->current = NULL;
     damage(s, 0, 0, s->config.columns * s->config.cell_width, s->config.rows * s->config.cell_height);
+}
+
+void st_sixel_erase(st_sixel *s, st_sixel_rect r)
+{
+    if (!s || r.x < 0 || r.y < 0 || r.width < 1 || r.height < 1 ||
+        r.x > 8192 || r.y > 8192 || r.width > 8192 || r.height > 8192) return;
+    for (int y = r.y; y < MIN(r.y + r.height, s->retired_height); ++y)
+        for (int x = r.x; x < MIN(r.x + r.width, s->retired_width); ++x)
+            s->retired[(size_t)y * s->retired_width + x] = 0;
+    for (unsigned i = 0; i < s->count; ++i) {
+        image *g = s->images[i];
+        int ox = g->column * s->config.cell_width;
+        int oy = g->row * s->config.cell_height;
+        int left = MAX(0, r.x - ox), top = MAX(0, r.y - oy);
+        int right = MIN(g->width, r.x + r.width - ox);
+        int bottom = MIN(g->height, r.y + r.height - oy);
+        for (int y = top; y < bottom; ++y)
+            for (int x = left; x < right; ++x)
+                g->pixels[(size_t)y * s->config.max_width + x] = ST_SIXEL_HOLE;
+    }
+    damage(s, r.x, r.y, r.width, r.height);
 }
 
 int st_sixel_begin(st_sixel *s, int macro, int background, int grid)
@@ -174,6 +257,7 @@ int st_sixel_begin(st_sixel *s, int macro, int background, int grid)
     (void)macro;
     (void)grid;
     if (!s || s->active) return ST_SIXEL_INVALID;
+    if (s->serial == UINT32_MAX) return ST_SIXEL_LIMIT;
     s->host.get_cursor(s->host.user, &row, &column);
     if (row < 0 || row >= s->config.rows || column < 0 || column >= s->config.columns)
         return ST_SIXEL_INVALID;
@@ -187,7 +271,10 @@ int st_sixel_begin(st_sixel *s, int macro, int background, int grid)
                 (s->images[i]->row == s->images[oldest]->row &&
                  s->images[i]->slot < s->images[oldest]->slot)) oldest = i;
         g = s->images[oldest];
-        damage_image(s, g);
+        int result = retire_image(s, g);
+        if (result) return result;
+        /* Retirement preserves the visible pixels; only the new raster needs
+         * damage. No spurious full-frame upload for a small patch. */
         memmove(s->images + oldest, s->images + oldest + 1,
                 (s->count - oldest - 1) * sizeof(s->images[0]));
         --s->count;
@@ -202,6 +289,7 @@ int st_sixel_begin(st_sixel *s, int macro, int background, int grid)
         s->allocated += bytes;
     }
     memset(g->pixels, 0xff, bytes);
+    g->serial = ++s->serial;
     g->width = g->height = g->valid = 0;
     g->row = s->scrolling ? row : 0;
     g->column = s->scrolling ? column : 0;
@@ -411,6 +499,14 @@ int st_sixel_render_rgb(const st_sixel *s, uint8_t *pixels, size_t stride)
     width = s->config.columns * s->config.cell_width;
     height = s->config.rows * s->config.cell_height;
     if (stride < (size_t)width * 3 || stride > SIZE_MAX / (size_t)height) return ST_SIXEL_INVALID;
+    for (int y = 0; y < MIN(height, s->retired_height); ++y)
+        for (int x = 0; x < MIN(width, s->retired_width); ++x) {
+            uint64_t retired = s->retired[(size_t)y * s->retired_width + x];
+            if (!retired) continue;
+            uint32_t rgb = (uint32_t)retired;
+            uint8_t *p = pixels + (size_t)y * stride + (size_t)x * 3;
+            p[0] = (uint8_t)(rgb >> 16); p[1] = (uint8_t)(rgb >> 8); p[2] = (uint8_t)rgb;
+        }
     for (unsigned i = 0; i < s->count; ++i) {
         const image *g = s->images[i];
         const uint8_t (*palette)[3] = g->private_colors ? g->palette : s->shared;
@@ -423,6 +519,8 @@ int st_sixel_render_rgb(const st_sixel *s, uint8_t *pixels, size_t stride)
                 int dx = origin_x + x;
                 uint16_t reg = g->pixels[(size_t)y * s->config.max_width + x];
                 if (dx < 0 || dx >= width || reg == ST_SIXEL_HOLE) continue;
+                if (dx < s->retired_width && dy < s->retired_height &&
+                    (s->retired[(size_t)dy * s->retired_width + dx] >> 32) > g->serial) continue;
                 for (int channel = 0; channel < 3; ++channel)
                     pixels[(size_t)dy * stride + (size_t)dx * 3 + channel] =
                         (uint8_t)(((unsigned)palette[reg][channel] * 65535u / 100u) >> 8);

@@ -1,22 +1,31 @@
 # sixel-term
 
 A Linux SIXEL terminal client under development. The streaming decoder and
-indexed image/palette core match the captured xterm profiles. The terminal host,
-desktop frontend and SSH transport are not implemented yet.
+indexed image/palette core match the captured xterm profiles. A streaming
+headless VT host provides text cells, SIXEL dispatch, capability replies and
+terminal input encoding. The SDL3 desktop client replays local VT files with
+text, graphics and input. SSH transport is pending.
 
 The `sixel-core` static library uses only the C runtime, with no X11, Xt, SDL or
 network dependency. Its per-session API exposes explicit cursor, scroll and
 damage callbacks and composes indexed graphic layers into caller-owned RGB
 pixels. See [decoder API and provenance](docs/decoder-provenance.md).
+The `sixel-vt` library also uses only the C runtime. It exposes a text grid and
+RGB composition with a caller-supplied glyph painter; see the
+[supported VT subset and replay contract](docs/vt-host.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
+./build/sixel-term --replay tests/fixtures/producers/still-caption/host.bin
 ```
 
 Build and verification target Linux. Use `-DCMAKE_C_COMPILER_LAUNCHER=ccache`
 when available. Python 3 is required for the fixture contract test.
+The desktop build requires SDL3 >= 3.2 and SDL3_ttf >= 3.2 development packages;
+see the [Linux desktop recipe and evidence](docs/linux-desktop.md).
+Use `-DSIXEL_DESKTOP=OFF` for a headless build with no SDL, X11 or font dependency.
 
 CTest checks indices, palette ownership, dirty bounds, cursor movement,
 interleaved sessions, cancellation and allocation limits. It replays all
@@ -27,7 +36,7 @@ xterm. The fixture contract also rejects a deliberately shifted patch.
 For ASan/UBSan on the headless core and its test executables:
 
 ```sh
-cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug -DSIXEL_SANITIZERS=ON
+cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug -DSIXEL_SANITIZERS=ON -DSIXEL_DESKTOP=OFF
 cmake --build build-sanitize
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   ctest --test-dir build-sanitize --output-on-failure

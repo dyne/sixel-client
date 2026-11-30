@@ -59,6 +59,10 @@ void st_sixel_cancel(st_sixel *context);
  * existing graphics only; its caller already owns the host's text scroll.
  * Decoder-induced scrolling calls the host callback and moves graphics itself. */
 void st_sixel_clear(st_sixel *context);
+/* Remove graphic pixels under text/erase operations, in viewport pixels. */
+void st_sixel_erase(st_sixel *context, st_sixel_rect rectangle);
+/* Preserve layers, update clipping/cell anchors. No reflow or allocation. */
+int st_sixel_resize(st_sixel *context, int rows, int columns, int cell_width, int cell_height);
 void st_sixel_scroll(st_sixel *context, int rows);
 int st_sixel_take_damage(st_sixel *context, st_sixel_rect *rectangle);
 

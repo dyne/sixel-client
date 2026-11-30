@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: MIT */
+#include "vt/vt.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static unsigned checks;
+#define CHECK(x) do { ++checks; if (!(x)) { fprintf(stderr,"line %d: %s\n",__LINE__,#x); exit(1); } } while (0)
+typedef struct { char bytes[16384]; size_t length; } sink;
+static void emit(void *u,const void *p,size_t n) { sink *s=u; CHECK(n<sizeof(s->bytes)-s->length);memcpy(s->bytes+s->length,p,n);s->length+=n;s->bytes[s->length]=0; }
+static st_vt *create(sink *s) { st_sixel_config c={4,8,6,13,256,0,0,0};st_vt *t=st_vt_create(&c,emit,s);CHECK(t);return t; }
+static void feed(st_vt *t,const char *s) { CHECK(st_vt_feed(t,s,strlen(s))==0); }
+static st_vt_state state(st_vt *t) { st_vt_state s;st_vt_get_state(t,&s);return s; }
+static void expect(sink *s,const char *v) { CHECK(s->length==strlen(v));CHECK(!memcmp(s->bytes,v,s->length));s->length=0;s->bytes[0]=0; }
+static uint32_t cp(st_vt *t,int row,int col) { return st_vt_cell_at(t,row,col)->codepoint; }
+int main(void)
+{
+    sink out={0};st_vt *t=create(&out);
+    feed(t,"12345678");CHECK(state(t).wrap_pending);CHECK(state(t).row==0);
+    feed(t,"X");CHECK(state(t).row==1);CHECK(cp(t,1,0)=='X');
+    feed(t,"\rA\nB");CHECK(cp(t,1,0)=='A');CHECK(cp(t,2,1)=='B');
+    feed(t,"\033[1;1H\033[31;44;1;4;7mZ\0337\033[0m\033[4;8H\0338Q");
+    CHECK(cp(t,0,0)=='Z');CHECK(cp(t,0,1)=='Q');CHECK(st_vt_cell_at(t,0,1)->foreground==0xcd0000);
+    CHECK(st_vt_cell_at(t,0,1)->attributes==7);
+    feed(t,"\033[0m\033[2J\033[Hcaf\xc3\xa9\xe7\x95\x8c" "e\xcc\x81");
+    CHECK(cp(t,0,3)==0xe9);CHECK(cp(t,0,4)==0x754c);CHECK(st_vt_cell_at(t,0,4)->width==2);
+    CHECK(st_vt_cell_at(t,0,5)->width==0);CHECK(st_vt_cell_at(t,0,6)->combining[0]==0x301);
+    feed(t,"\033[1;6HX");CHECK(cp(t,0,4)==' ');CHECK(cp(t,0,5)=='X');
+    feed(t,"\033[2J\033[H\xf0\x80\x80\x80" "A\xc2" "B");CHECK(cp(t,0,0)==0xfffd);CHECK(cp(t,0,1)=='A');CHECK(cp(t,0,2)==0xfffd);CHECK(cp(t,0,3)=='B');
+    feed(t,"\033[2J\033[Hmain\033[?1049hALT\033[?1049l!");CHECK(cp(t,0,0)=='m');CHECK(cp(t,0,4)=='!');CHECK(!state(t).alternate);
+    feed(t,"\033[?1049h");CHECK(cp(t,0,0)==' ');feed(t,"\033[?1049l");
+    feed(t,"\033[?80s\033[?80h\033[?80$p\033[?80r\033[?80$p\033[?999$p\033[c\033[14t\033[16t\033[6n");
+    expect(&out,"\033[?80;1$y\033[?80;2$y\033[?999;0$y\033[?63;4c\033[4;52;48t\033[6;13;6t\033[1;6R");
+    feed(t,"\033[?1000h\033[?1002h\033[?1015h\033[?1006h");
+    CHECK(state(t).mouse_tracking==1002);CHECK(state(t).mouse_encoding==1006);
+    CHECK(st_vt_mouse(t,ST_VT_PRESS,0,0,30,39));CHECK(st_vt_mouse(t,ST_VT_RELEASE,0,0,30,39));
+    CHECK(!st_vt_mouse(t,ST_VT_MOTION,3,0,31,40));CHECK(st_vt_mouse(t,ST_VT_MOTION,0,ST_VT_CTRL,36,40));
+    CHECK(!st_vt_mouse(t,ST_VT_MOTION,0,ST_VT_CTRL,37,41));
+    expect(&out,"\033[<0;6;4M\033[<0;6;4m\033[<48;7;4M");
+    feed(t,"\033[?1003h\033[?1016h");CHECK(st_vt_mouse(t,ST_VT_MOTION,3,0,1,1));CHECK(st_vt_mouse(t,ST_VT_MOTION,3,0,2,2));
+    CHECK(st_vt_mouse(t,ST_VT_WHEEL_UP,3,ST_VT_SHIFT,47,51));CHECK(!st_vt_mouse(t,ST_VT_PRESS,0,0,48,0));
+    expect(&out,"\033[<35;2;2M\033[<35;3;3M\033[<68;48;52M");
+    feed(t,"\033[?1016l\033[?1003l");CHECK(!st_vt_mouse(t,ST_VT_PRESS,0,0,0,0));
+    st_vt_text_input(t,"\xc3\xa9",2);st_vt_key(t,ST_VT_UP);feed(t,"\033[?1h");st_vt_key(t,ST_VT_LEFT);st_vt_key(t,ST_VT_ENTER);
+    expect(&out,"\xc3\xa9\033[A\033OD\r");
+    feed(t,"\033[2J\033[H\033]0;hidden\007\033P1$pignored\033\\\033_hidden\033\\\033^hidden\033\\OK");
+    CHECK(cp(t,0,0)=='O');CHECK(cp(t,0,1)=='K');CHECK(cp(t,0,2)==' ');
+    feed(t,"\033Pq#1;2;100;0;0!8~\030\033\\\033Pq#2;2;0;0;100!3~\033\\");
+    unsigned char rgb[48*52*3];CHECK(st_vt_render_rgb(t,rgb,48*3,NULL,NULL)==0);
+    feed(t,"\033[2J\033[H\033[2;4r\033[4;1HX\nY");CHECK(cp(t,2,0)=='X');CHECK(cp(t,3,1)=='Y');
+    CHECK(state(t).scrolled>0);feed(t,"\033[?6h\033[1;1H\033[6n");expect(&out,"\033[1;1R");
+    feed(t,"\033[?6l\033[r\033[2J\033[H\033[?80h\033Pq#1;2;100;0;0!8~\033\\");
+    CHECK(state(t).row==0);CHECK(st_vt_render_rgb(t,rgb,48*3,NULL,NULL)==0);CHECK(rgb[0]==255&&rgb[1]==0);
+    feed(t," ");CHECK(st_vt_render_rgb(t,rgb,48*3,NULL,NULL)==0);CHECK(rgb[0]==0);CHECK(rgb[6*3]==255);
+    st_sixel_rect r;CHECK(st_vt_take_damage(t,&r));CHECK(!st_vt_take_damage(t,&r));
+    feed(t,"\033[1;2H\033P0;1q#2;2;0;0;100@\033\\");CHECK(st_vt_take_damage(t,&r));CHECK(r.x>=0&&r.width<=48);
+    /* Every split yields identical cells, cursor and replies, including UTF-8,
+     * ESC/ST boundaries, cancellation, unsupported strings and overflowing CSI. */
+    const char *stream="\033[c\033[2J\033[H\xc3\xa9\0337\033[2;2H\033Pq#1;2;100;0;0~\033\\\0338Z\033]ignored\007\033[999999999999999999999999A\033[6n";
+    for(size_t split=0;split<=strlen(stream);++split) {
+        sink a={0},b={0};st_vt *x=create(&a),*y=create(&b);
+        feed(x,stream);CHECK(!st_vt_feed(y,stream,split));CHECK(!st_vt_feed(y,stream+split,strlen(stream)-split));
+        CHECK(a.length==b.length&&!memcmp(a.bytes,b.bytes,a.length));
+        st_vt_state sx=state(x),sy=state(y);CHECK(sx.row==sy.row&&sx.column==sy.column);
+        for(int row=0;row<4;++row)for(int col=0;col<8;++col)CHECK(!memcmp(st_vt_cell_at(x,row,col),st_vt_cell_at(y,row,col),sizeof(st_vt_cell)));
+        unsigned char xr[48*52*3],yr[48*52*3];
+        CHECK(!st_vt_render_rgb(x,xr,48*3,NULL,NULL));CHECK(!st_vt_render_rgb(y,yr,48*3,NULL,NULL));
+        CHECK(!memcmp(xr,yr,sizeof(xr)));
+        st_vt_destroy(x);st_vt_destroy(y);
+    }
+    feed(t,"\033[2J\033[H\033[?25l");st_vt_take_damage(t,&r);
+    feed(t,"\033Pq#1;2;100;0;0@\033\\");CHECK(st_vt_take_damage(t,&r));
+    CHECK(r.x==0&&r.y==0&&r.width==1&&r.height==1);
+    const char *oversized="\033Pq\"1;1;4097;1~";
+    CHECK(st_vt_feed(t,oversized,strlen(oversized))==ST_SIXEL_LIMIT);
+    feed(t,"ignored\033\\OK");CHECK(cp(t,0,0)=='O');
+    /* Unsupported strings have constant parser storage, including huge input. */
+    feed(t,"\033]title;");char junk[4096];memset(junk,'x',sizeof(junk));
+    for(int i=0;i<32;++i)CHECK(!st_vt_feed(t,junk,sizeof(junk)));
+    feed(t,"\007Z");CHECK(cp(t,0,2)=='Z');
+    feed(t,"\033[2J\033[Hsaved\0337\033[?1049hALT");
+    CHECK(!st_vt_resize(t,6,10,7,19));CHECK(state(t).alternate);CHECK(cp(t,0,0)=='A');
+    feed(t,"\033[?1049l");CHECK(cp(t,0,0)=='s');CHECK(state(t).column==5);
+    CHECK(!st_vt_resize(t,2,2,7,19));CHECK(state(t).column==1);CHECK(cp(t,0,1)=='a');
+    CHECK(st_vt_resize(t,0,2,7,19)==ST_SIXEL_INVALID);CHECK(cp(t,0,0)=='s');
+    feed(t,"\033[14t\033[16t");expect(&out,"\033[4;38;14t\033[6;19;7t");
+    CHECK(st_vt_take_damage(t,&r));CHECK(r.width==14&&r.height==38);
+    st_vt_destroy(t);printf("vt unit: %u checks passed, 0 failed, 0 skipped\n",checks);return 0;
+}
