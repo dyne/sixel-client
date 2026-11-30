@@ -1,0 +1,164 @@
+{
+  "command": [
+    "si",
+    "-i",
+    "gallery"
+  ],
+  "cwd": "assets",
+  "term": "xterm",
+  "rows": 20,
+  "columns": 50,
+  "drawable": [
+    300,
+    260
+  ],
+  "exit_code": 0,
+  "events": [
+    {
+      "direction": "host",
+      "offset": 0,
+      "length": 70,
+      "host_offset": 0,
+      "seconds": 0.022203
+    },
+    {
+      "direction": "host",
+      "offset": 70,
+      "length": 3,
+      "host_offset": 70,
+      "seconds": 0.025644
+    },
+    {
+      "direction": "terminal",
+      "offset": 0,
+      "length": 28,
+      "host_offset": 73,
+      "seconds": 0.025777
+    },
+    {
+      "direction": "host",
+      "offset": 73,
+      "length": 75,
+      "host_offset": 73,
+      "seconds": 0.025972
+    },
+    {
+      "direction": "host",
+      "offset": 148,
+      "length": 206,
+      "host_offset": 148,
+      "seconds": 0.026713
+    },
+    {
+      "direction": "host",
+      "offset": 354,
+      "length": 72,
+      "host_offset": 354,
+      "seconds": 0.026948
+    },
+    {
+      "direction": "host",
+      "offset": 426,
+      "length": 107,
+      "host_offset": 426,
+      "seconds": 0.027079
+    },
+    {
+      "direction": "terminal",
+      "offset": 28,
+      "length": 18,
+      "host_offset": 533,
+      "seconds": 0.365261
+    },
+    {
+      "direction": "host",
+      "offset": 533,
+      "length": 34,
+      "host_offset": 533,
+      "seconds": 0.365418
+    },
+    {
+      "direction": "terminal",
+      "offset": 46,
+      "length": 1,
+      "host_offset": 567,
+      "seconds": 0.516138
+    },
+    {
+      "direction": "host",
+      "offset": 567,
+      "length": 84,
+      "host_offset": 567,
+      "seconds": 0.516433
+    },
+    {
+      "direction": "host",
+      "offset": 651,
+      "length": 19,
+      "host_offset": 651,
+      "seconds": 0.516452
+    }
+  ],
+  "checkpoints": [
+    {
+      "name": "gallery-before-click",
+      "crop": [
+        0,
+        0,
+        300,
+        260
+      ],
+      "pixels": "gallery-before-click.ppm",
+      "host_offset": 533,
+      "comparison": "text-and-graphics diagnostic; no cross-font comparison"
+    },
+    {
+      "name": "gallery-first-thumbnail",
+      "crop": [
+        0,
+        26,
+        24,
+        12
+      ],
+      "pixels": "gallery-first-thumbnail.ppm",
+      "host_offset": 533
+    },
+    {
+      "input": "XTEST left click at drawable pixel 30,65",
+      "host_offset": 533
+    },
+    {
+      "name": "final",
+      "crop": [
+        0,
+        0,
+        300,
+        260
+      ],
+      "pixels": "final.ppm",
+      "host_offset": 670,
+      "comparison": "text-and-graphics diagnostic; no cross-font comparison"
+    }
+  ],
+  "host_stream": "host.bin",
+  "expected_terminal_replies_and_input": "terminal.bin",
+  "reply_stream": "reply.bin",
+  "input_stream": "input.bin",
+  "reply_spans_in_terminal_stream": [
+    [
+      0,
+      28
+    ]
+  ],
+  "checkpoint_queries": "capture_reference.QUERY (not part of producer output)",
+  "producer_pin": "e73d09e86fcdf0343b1138b14724ffcc6160f61a",
+  "reference": {
+    "xterm_pin": "5c75ead9a75d4b2e666ca06fa94503b5766ed93f",
+    "profile": "vt340-256",
+    "font": "6x13",
+    "border": 0,
+    "num_color_registers": 256,
+    "capture": "XGetImage 24-bit TrueColor RGB P6"
+  },
+  "observed_at": "2026-11-30T02:07:48.992384+00:00"
+}

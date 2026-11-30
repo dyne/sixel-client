@@ -1,0 +1,162 @@
+{
+  "command": [
+    "Xsixel",
+    "-displayfd",
+    "{displayfd}",
+    "-ac",
+    "-nolisten",
+    "tcp",
+    "-extension",
+    "RANDR"
+  ],
+  "cwd": "assets",
+  "term": "xterm",
+  "rows": 20,
+  "columns": 50,
+  "drawable": [
+    300,
+    260
+  ],
+  "exit_code": 0,
+  "events": [
+    {
+      "direction": "host",
+      "offset": 0,
+      "length": 72,
+      "host_offset": 0,
+      "seconds": 0.003299
+    },
+    {
+      "direction": "terminal",
+      "offset": 0,
+      "length": 39,
+      "host_offset": 72,
+      "seconds": 0.003455
+    },
+    {
+      "direction": "host",
+      "offset": 72,
+      "length": 26,
+      "host_offset": 72,
+      "seconds": 0.003736
+    },
+    {
+      "direction": "host",
+      "offset": 98,
+      "length": 22,
+      "host_offset": 98,
+      "seconds": 0.003758
+    },
+    {
+      "direction": "host",
+      "offset": 120,
+      "length": 4095,
+      "host_offset": 120,
+      "seconds": 0.014915
+    },
+    {
+      "direction": "host",
+      "offset": 4215,
+      "length": 87,
+      "host_offset": 4215,
+      "seconds": 0.014944
+    },
+    {
+      "direction": "host",
+      "offset": 4302,
+      "length": 4095,
+      "host_offset": 4302,
+      "seconds": 0.030231
+    },
+    {
+      "direction": "host",
+      "offset": 8397,
+      "length": 103,
+      "host_offset": 8397,
+      "seconds": 0.030262
+    },
+    {
+      "direction": "host",
+      "offset": 8500,
+      "length": 3876,
+      "host_offset": 8500,
+      "seconds": 0.342983
+    },
+    {
+      "direction": "host",
+      "offset": 12376,
+      "length": 57,
+      "host_offset": 12376,
+      "seconds": 0.404407
+    },
+    {
+      "direction": "host",
+      "offset": 12433,
+      "length": 30,
+      "host_offset": 12433,
+      "seconds": 0.404704
+    }
+  ],
+  "checkpoints": [
+    {
+      "name": "full-frame",
+      "crop": [
+        0,
+        0,
+        280,
+        220
+      ],
+      "pixels": "full-frame.ppm",
+      "host_offset": 8500
+    },
+    {
+      "name": "positioned-patch",
+      "crop": [
+        0,
+        0,
+        280,
+        220
+      ],
+      "pixels": "positioned-patch.ppm",
+      "host_offset": 12376
+    },
+    {
+      "name": "final",
+      "crop": [
+        0,
+        0,
+        300,
+        260
+      ],
+      "pixels": "final.ppm",
+      "host_offset": 12463,
+      "comparison": "text-and-graphics diagnostic; no cross-font comparison"
+    }
+  ],
+  "host_stream": "host.bin",
+  "expected_terminal_replies_and_input": "terminal.bin",
+  "reply_stream": "reply.bin",
+  "input_stream": "input.bin",
+  "reply_spans_in_terminal_stream": [
+    [
+      0,
+      11
+    ],
+    [
+      11,
+      39
+    ]
+  ],
+  "stderr_redirected": "stderr.log (not terminal protocol)",
+  "checkpoint_queries": "capture_reference.QUERY (not part of producer output)",
+  "producer_pin": "97e11279909dd6459ab222bf0bf49c3c2437b75d",
+  "reference": {
+    "xterm_pin": "5c75ead9a75d4b2e666ca06fa94503b5766ed93f",
+    "profile": "vt340-256",
+    "font": "6x13",
+    "border": 0,
+    "num_color_registers": 256,
+    "capture": "XGetImage 24-bit TrueColor RGB P6"
+  },
+  "observed_at": "2026-11-30T02:07:49.636229+00:00"
+}
