@@ -82,15 +82,15 @@ jobs:
           - arch: x86_64
             sdk: x86_64
             sha256: 3774ec5bbd642f0b85eee5366ac309470233e0da5e22ed726f2d62eee96306b9
-          - arch: aarch64
-            sdk: arm_64
-            sha256: 015019d1800c904c008492328debdb10c773664749cc8e715746994af4aba0f1
-          - arch: armhf
-            sdk: arm_hf
-            sha256: e23bb050021d502c46c37e704cd1e2aeebff11699dd6373388173b5d73836ae3
-          - arch: riscv64
-            sdk: riscv_64
-            sha256: 5d9ed0b6cc934422cd9ea725b117339d01301d67ac40259c701f270e43351670
+          # - arch: aarch64
+          #   sdk: arm_64
+          #   sha256: 015019d1800c904c008492328debdb10c773664749cc8e715746994af4aba0f1
+          # - arch: armhf
+          #   sdk: arm_hf
+          #   sha256: e23bb050021d502c46c37e704cd1e2aeebff11699dd6373388173b5d73836ae3
+          # - arch: riscv64
+          #   sdk: riscv_64
+          #   sha256: 5d9ed0b6cc934422cd9ea725b117339d01301d67ac40259c701f270e43351670
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -224,15 +224,10 @@ jobs:
             printf 'A newer main revision will run the release workflow.\n'
             exit 0
           fi
-          archives=()
-          for arch in x86_64 aarch64 armhf riscv64; do
-            archive="sixel-client-linux-$arch.tar.gz"
+          archives=(sixel-client-linux-x86_64.tar.gz sixel-client-windows-x86_64.zip)
+          for archive in "${archives[@]}"; do
             test -s "$archive"
-            archives+=("$archive")
           done
-          windows_archive=sixel-client-windows-x86_64.zip
-          test -s "$windows_archive"
-          archives+=("$windows_archive")
           sha256sum "${archives[@]}" > SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --generate-notes "${archives[@]}" SHA256SUMS.txt
