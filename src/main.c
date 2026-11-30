@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MIT */
+#include "sdl/connect.h"
 #include "sdl/frontend.h"
 #include "ssh/session.h"
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,114 +12,354 @@
 #include <unistd.h>
 #endif
 
-typedef struct {FILE *file;st_ssh *ssh;bool failed;} destination;
-typedef struct {st_window *window;FILE *record;bool failed;} live_input;
-static void output(void *user,const void *bytes,size_t length)
+typedef struct {
+    const char *replay, *replies, *record, *report;
+    int width, height;
+    st_ssh_config ssh;
+    const st_connect_form *form;
+} launch_options;
+
+typedef struct {
+    FILE *file;
+    st_ssh *ssh;
+    bool failed;
+} destination;
+
+typedef struct {
+    st_window *window;
+    FILE *record;
+    bool failed;
+} live_input;
+
+enum { RESOLVING, RESOLVED, DISCARDED };
+
+typedef struct {
+    SDL_Thread *thread;
+    SDL_AtomicInt state;
+    st_connect_form values;
+    st_ssh_config config;
+    st_ssh *session;
+} connection_attempt;
+
+static int SDLCALL prepare_connection(void *user)
 {
-    destination *d=user;
-    if(d->file&&(fwrite(bytes,1,length,d->file)!=length||fflush(d->file)))d->failed=true;
-    if(d->ssh)st_ssh_output(d->ssh,bytes,length);
+    connection_attempt *attempt = user;
+    attempt->session = st_ssh_create(&attempt->config);
+    if (!SDL_CompareAndSwapAtomicInt(&attempt->state, RESOLVING, RESOLVED)) {
+        st_ssh_destroy(attempt->session);
+        free(attempt);
+    }
+    return 0;
 }
-static void receive(void *user,const void *bytes,size_t length)
+
+static connection_attempt *start_connection(st_ssh_config config, const st_connect_form *form)
 {
-    live_input *input=user;
-    if(input->record&&(fwrite(bytes,1,length,input->record)!=length||fflush(input->record)))input->failed=true;
-    if(st_window_feed(input->window,bytes,length))input->failed=true;
+    connection_attempt *attempt = calloc(1, sizeof(*attempt));
+    if (!attempt) return NULL;
+    attempt->values = *form;
+    config.host = attempt->values.host;
+    config.user = attempt->values.user;
+    config.identity = attempt->values.identity_path;
+    config.known_hosts = attempt->values.known_hosts_path;
+    config.command = config.command ? attempt->values.command : NULL;
+    attempt->config = config;
+    attempt->thread = SDL_CreateThread(prepare_connection, "SSH resolver", attempt);
+    if (!attempt->thread) {
+        free(attempt);
+        return NULL;
+    }
+    return attempt;
 }
-int main(int argc,char **argv)
+
+static void release_connection(connection_attempt *attempt)
 {
-    if(argc == 2 && !strcmp(argv[1], "--version")) {
+    if (!attempt) return;
+    SDL_Thread *thread = attempt->thread;
+    if (thread && SDL_CompareAndSwapAtomicInt(&attempt->state, RESOLVING, DISCARDED)) {
+        /* Names and socket belong to the resolver until it notices cancellation. */
+        SDL_DetachThread(thread);
+        return;
+    }
+    if (thread) SDL_WaitThread(thread, NULL);
+    st_ssh_destroy(attempt->session);
+    free(attempt);
+}
+
+static void output(void *user, const void *bytes, size_t length)
+{
+    destination *d = user;
+    if (d->file && (fwrite(bytes, 1, length, d->file) != length || fflush(d->file))) d->failed = true;
+    if (d->ssh) st_ssh_output(d->ssh, bytes, length);
+}
+
+static void receive(void *user, const void *bytes, size_t length)
+{
+    live_input *input = user;
+    if (input->record && (fwrite(bytes, 1, length, input->record) != length || fflush(input->record)))
+        input->failed = true;
+    if (st_window_feed(input->window, bytes, length)) input->failed = true;
+}
+
+static int session_error(char *message, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    if (message) vsnprintf(message, 256, format, args);
+    else {
+        vfprintf(stderr, format, args);
+        fputc('\n', stderr);
+    }
+    va_end(args);
+    return 1;
+}
+
+static bool write_report(const char *path, st_window *window, st_ssh *session)
+{
+    FILE *report = fopen(path, "w");
+    if (!report) return false;
+    st_window_stats stats;
+    st_ssh_stats ssh;
+    st_window_stats_get(window, &stats);
+    st_ssh_stats_get(session, &ssh);
+    fprintf(report, "{\"drawable\":[%d,%d],\"grid\":[%d,%d],\"cell\":[%d,%d],\"host_bytes\":%llu,\"sixel_bytes\":%llu,\"upload_pixels\":%llu,\"presents\":%llu,\"write_calls\":%zu,\"short_writes\":%zu,\"write_eagain\":%zu,\"compression_outbound\":\"%s\",\"compression_inbound\":\"%s\"}\n",
+        stats.width, stats.height, stats.rows, stats.columns, stats.cell_width, stats.cell_height,
+        (unsigned long long)stats.host_bytes, (unsigned long long)st_vt_sixel_bytes(st_window_terminal(window)),
+        (unsigned long long)stats.upload_pixels, (unsigned long long)stats.presents, ssh.writes, ssh.short_writes, ssh.write_would_block,
+        st_ssh_compression(session, 1), st_ssh_compression(session, 0));
+    bool ok = !ferror(report);
+    return fclose(report) == 0 && ok;
+}
+
+static int run_terminal(const launch_options *options, const char *font, char *message)
+{
+    const bool gui = message != NULL;
+    st_ssh_config config = options->ssh;
+    st_window *window = NULL;
+    connection_attempt *attempt = NULL;
+    destination dest = {0};
+    live_input live = {0};
+    FILE *input = NULL;
+    int result = 0;
+    bool connected = false, eof = false;
+
+    if (!gui && config.host) {
+        dest.ssh = st_ssh_create(&config);
+        if (!dest.ssh || *st_ssh_error(dest.ssh)) {
+            result = session_error(message, "SSH: %s", st_ssh_error(dest.ssh));
+            goto cleanup;
+        }
+    }
+    if (options->replay) input = fopen(options->replay, "rb");
+    if (options->replies) dest.file = fopen(options->replies, "wb");
+    if ((options->replay && !input) || (options->replies && !dest.file)) {
+        perror("replay file");
+        result = 1;
+        goto cleanup;
+    }
+    window = st_window_create(options->width, options->height, font, output, &dest);
+    if (!window) {
+        result = session_error(message, "Window: %s", SDL_GetError());
+        goto cleanup;
+    }
+    SDL_Window *native = st_window_native(window);
+    if (gui) {
+        SDL_SetWindowTitle(native, "sixel-client | Resolving host");
+        if (!st_window_present(window)) {
+            result = session_error(message, "Window: %s", SDL_GetError());
+            goto cleanup;
+        }
+        st_window_stats stats;
+        st_window_stats_get(window, &stats);
+        config.size = (st_ssh_size){stats.rows, stats.columns, stats.width, stats.height};
+        attempt = start_connection(config, options->form);
+        if (!attempt) {
+            result = session_error(message, "Could not start SSH connection.");
+            goto cleanup;
+        }
+    }
+    live.window = window;
+    if (options->record && !(live.record = fopen(options->record, "wb"))) {
+        perror("host recording");
+        result = 1;
+        goto cleanup;
+    }
+    Uint64 blink = SDL_GetTicks();
+    bool closed = false;
+    while (!closed) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT ||
+                (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(native))) {
+                closed = true;
+                break;
+            }
+            SDL_Window *target = SDL_GetWindowFromEvent(&event);
+            if (target && target != native) continue;
+            if (!st_window_event(window, &event)) {
+                result = session_error(message, "Window: %s", SDL_GetError());
+                break;
+            }
+        }
+        if (closed || result) break;
+        if (attempt && attempt->thread && SDL_GetAtomicInt(&attempt->state) == RESOLVED) {
+            SDL_WaitThread(attempt->thread, NULL);
+            attempt->thread = NULL;
+            dest.ssh = attempt->session;
+            attempt->session = NULL;
+            if (!dest.ssh || *st_ssh_error(dest.ssh)) {
+                result = session_error(message, "SSH: %s", st_ssh_error(dest.ssh));
+                break;
+            }
+            SDL_SetWindowTitle(native, "sixel-client | Connecting");
+        }
+        if (dest.ssh) {
+            st_window_stats stats;
+            st_window_stats_get(window, &stats);
+            st_ssh_resize(dest.ssh, (st_ssh_size){stats.rows, stats.columns, stats.width, stats.height});
+            int step = st_ssh_step(dest.ssh, receive, &live);
+            if (step < 0) result = session_error(message, "SSH: %s", st_ssh_error(dest.ssh));
+            else if (live.failed) result = session_error(message, "Could not render or record the SSH stream.");
+            else if (step == 0) {
+                if (config.command) {
+                    int exit_status = st_ssh_exit_status(dest.ssh);
+                    if (gui) {
+                        snprintf(message, 256, "Command finished with exit status %d.", exit_status);
+                        SDL_SetWindowTitle(native, message);
+                        st_ssh_destroy(dest.ssh);
+                        dest.ssh = NULL;
+                    } else {
+                        result = exit_status;
+                        closed = true;
+                    }
+                } else {
+                    if (gui) snprintf(message, 256, "SSH session ended.");
+                    closed = true;
+                }
+            } else if (gui && !connected && st_ssh_ready(dest.ssh)) {
+                connected = true;
+                char title[384];
+                snprintf(title, sizeof(title), "sixel-client | %s@%s", config.user, config.host);
+                SDL_SetWindowTitle(native, title);
+            }
+        } else if (input && !eof) {
+            unsigned char bytes[4096];
+            size_t n = fread(bytes, 1, sizeof(bytes), input);
+            if ((n && st_window_feed(window, bytes, n)) || ferror(input))
+                result = session_error(message, "Could not read or render the replay.");
+            eof = n < sizeof(bytes);
+        }
+        if (SDL_GetTicks() - blink >= 500) {
+            st_window_blink(window);
+            blink = SDL_GetTicks();
+        }
+        if (dest.failed) result = session_error(message, "Could not write terminal replies.");
+        if (!st_window_present(window) && !result)
+            result = session_error(message, "Window: %s", SDL_GetError());
+        if (result) break;
+        SDL_Delay(8);
+    }
+
+    if (options->report && !write_report(options->report, window, dest.ssh)) {
+        perror("session report");
+        result = 1;
+    }
+cleanup:
+    if (live.record && fclose(live.record)) result = 1;
+    st_ssh_destroy(dest.ssh);
+    release_connection(attempt);
+    st_window_destroy(window);
+    if (input) fclose(input);
+    if (dest.file && fclose(dest.file)) result = 1;
+    return result;
+}
+
+static int connect_gui(const char *font)
+{
+    st_connect_form form;
+    st_connect_defaults(&form);
+    char message[256] = "";
+    bool error = false;
+    for (;;) {
+        int picked = st_connect_prompt(&form, font, message, error);
+        if (picked <= 0) return picked == 0 ? 0 : session_error(NULL, "Connection form: %s", SDL_GetError());
+        launch_options options = {.width = 800, .height = 600, .form = &form, .ssh = {
+            .host = form.host, .user = form.user, .port = atoi(form.port),
+            .identity = form.identity_path, .known_hosts = form.known_hosts_path,
+            .command = form.command[0] ? form.command : NULL
+        }};
+        message[0] = 0;
+        error = run_terminal(&options, font, message) != 0;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
         puts("sixel-client " SIXEL_VERSION);
         return 0;
     }
     char installed_font[4096];
-    const char *base=SDL_GetBasePath();
-    if(!base||snprintf(installed_font,sizeof(installed_font),"%s../share/sixel-client/fonts/DejaVuSansMono.ttf",base)>=(int)sizeof(installed_font))return 1;
+    const char *base = SDL_GetBasePath();
+    if (!base || snprintf(installed_font, sizeof(installed_font), "%s../share/sixel-client/fonts/DejaVuSansMono.ttf", base) >= (int)sizeof(installed_font)) return 1;
 #ifdef SIXEL_BUNDLED_X11_LOCALE
     char locale[4096];
     int locale_length = snprintf(locale, sizeof(locale), "%s../share/sixel-client/x11-locale", base);
     if (locale_length > 0 && (size_t)locale_length < sizeof(locale) && access(locale, R_OK) == 0)
         SDL_setenv_unsafe("XLOCALEDIR", locale, 0);
 #endif
-    SDL_IOStream *font_probe=SDL_IOFromFile(installed_font,"rb");
-    const char *path=NULL,*font=font_probe?installed_font:SIXEL_FONT_PATH,*replies=NULL,*remote=NULL,*record_path=NULL,*report_path=NULL;
-    int width=800,height=600;st_ssh_config config={0};config.port=22;
-    if(font_probe)SDL_CloseIO(font_probe);
-    for(int i=1;i<argc;++i){
-        if(!strcmp(argv[i],"--replay")&&i+1<argc)path=argv[++i];
-        else if(!strcmp(argv[i],"--font")&&i+1<argc)font=argv[++i];
-        else if(!strcmp(argv[i],"--replies")&&i+1<argc)replies=argv[++i];
-        else if(!strcmp(argv[i],"--identity")&&i+1<argc)config.identity=argv[++i];
-        else if(!strcmp(argv[i],"--known-hosts")&&i+1<argc)config.known_hosts=argv[++i];
-        else if(!strcmp(argv[i],"--port")&&i+1<argc){char *end;long port=strtol(argv[++i],&end,10);if(*end||port<1||port>65535)return 2;config.port=(int)port;}
-        else if(!strcmp(argv[i],"--compress"))config.compression=1;
-        else if(!strcmp(argv[i],"--record-host")&&i+1<argc)record_path=argv[++i];
-        else if(!strcmp(argv[i],"--session-report")&&i+1<argc)report_path=argv[++i];
-        else if(!strcmp(argv[i],"--size")&&i+1<argc){if(sscanf(argv[++i],"%dx%d",&width,&height)!=2)return 2;}
-        else if(argv[i][0]!='-'&&!remote)remote=argv[i];
-        else {fprintf(stderr,"Usage: sixel-client --replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress]\nCommon: [--size 800x600] [--font FILE]\n");return 2;}
-    }
-    if((!path&&!remote)||(path&&remote)||(!remote&&(record_path||report_path))||width<64||height<64||width>8192||height>8192)return 2;
-    char target[1024];destination dest={0};
-    if(remote){
-        if(strlen(remote)>=sizeof(target)||!config.identity||!config.known_hosts)return 2;
-        strcpy(target,remote);char *at=strrchr(target,'@');if(!at||at==target||!at[1])return 2;
-        *at=0;config.user=target;config.host=at+1;
-        dest.ssh=st_ssh_create(&config);
-        if(!dest.ssh||*st_ssh_error(dest.ssh)){fprintf(stderr,"SSH: %s\n",st_ssh_error(dest.ssh));st_ssh_destroy(dest.ssh);return 1;}
-    }
-    FILE *input=path?fopen(path,"rb"):NULL,*reply=replies?fopen(replies,"wb"):NULL;dest.file=reply;
-    if((path&&!input)||(replies&&!reply)){perror("replay file");if(input)fclose(input);st_ssh_destroy(dest.ssh);return 1;}
-    if(!SDL_Init(SDL_INIT_VIDEO)||!TTF_Init()){
-        fprintf(stderr,"SDL: %s\n",SDL_GetError());st_ssh_destroy(dest.ssh);
-        if(input)fclose(input);if(reply)fclose(reply);TTF_Quit();SDL_Quit();return 1;
-    }
-    st_window *w=st_window_create(width,height,font,output,&dest);
-    if(!w){fprintf(stderr,"Window: %s\n",SDL_GetError());st_ssh_destroy(dest.ssh);
-        if(input)fclose(input);if(reply)fclose(reply);TTF_Quit();SDL_Quit();return 1;}
-    FILE *record=record_path?fopen(record_path,"wb"):NULL;
-    if(record_path&&!record){perror("host recording");st_ssh_destroy(dest.ssh);st_window_destroy(w);TTF_Quit();SDL_Quit();return 1;}
-    live_input live={w,record,false};
-    bool done=false,eof=false,failed=false;Uint64 blink=SDL_GetTicks();
-    while(!done){
-        SDL_Event e;while(SDL_PollEvent(&e)){
-            if(e.type==SDL_EVENT_QUIT||e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED)done=true;
-            else if(!st_window_event(w,&e)){failed=true;done=true;}
-        }
-        if(done)break;
-        /* Bounded reads keep window events responsive without dropping a byte.
-         * CPU parsing progresses independently of window presentation. */
-        if(dest.ssh){
-            st_window_stats size;st_window_stats_get(w,&size);
-            st_ssh_resize(dest.ssh,(st_ssh_size){size.rows,size.columns,size.width,size.height});
-            int rc=st_ssh_step(dest.ssh,receive,&live);
-            if(live.failed){failed=true;done=true;}
-            if(rc<=0){failed=failed||rc<0;done=true;if(rc<0)fprintf(stderr,"SSH: %s\n",st_ssh_error(dest.ssh));}
-        }
-        else if(!eof){unsigned char bytes[4096];size_t n=fread(bytes,1,sizeof(bytes),input);
-            if(n&&st_window_feed(w,bytes,n)){failed=true;done=true;}
-            if(n<sizeof(bytes)){if(ferror(input)){failed=true;done=true;}eof=true;}
-        }
-        if(SDL_GetTicks()-blink>=500){st_window_blink(w);blink=SDL_GetTicks();}
-        if(dest.failed){failed=true;done=true;}
-        if(!st_window_present(w)){failed=true;done=true;}
-        SDL_Delay(8);
-    }
-    if(failed)fprintf(stderr,"Terminal: %s\n",SDL_GetError());
-    if(report_path){
-        FILE *report=fopen(report_path,"w");
-        if(!report){perror("session report");failed=true;}
-        else{
-            st_window_stats stats;st_ssh_stats ssh;st_window_stats_get(w,&stats);st_ssh_stats_get(dest.ssh,&ssh);
-            fprintf(report,"{\"drawable\":[%d,%d],\"grid\":[%d,%d],\"cell\":[%d,%d],\"host_bytes\":%llu,\"sixel_bytes\":%llu,\"upload_pixels\":%llu,\"presents\":%llu,\"write_calls\":%zu,\"short_writes\":%zu,\"write_eagain\":%zu,\"compression_outbound\":\"%s\",\"compression_inbound\":\"%s\"}\n",
-                stats.width,stats.height,stats.rows,stats.columns,stats.cell_width,stats.cell_height,
-                (unsigned long long)stats.host_bytes,(unsigned long long)st_vt_sixel_bytes(st_window_terminal(w)),
-                (unsigned long long)stats.upload_pixels,(unsigned long long)stats.presents,ssh.writes,ssh.short_writes,ssh.write_would_block,
-                st_ssh_compression(dest.ssh,1),st_ssh_compression(dest.ssh,0));
-            int error=ferror(report);if(fclose(report)||error)failed=true;
+    SDL_IOStream *font_probe = SDL_IOFromFile(installed_font, "rb");
+    const char *font = font_probe ? installed_font : SIXEL_FONT_PATH;
+    if (font_probe) SDL_CloseIO(font_probe);
+
+    const bool gui = argc == 1;
+    launch_options options = {.width = 800, .height = 600, .ssh = {.port = 22}};
+    const char *remote = NULL;
+    char target[1024];
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--replay") && i + 1 < argc) options.replay = argv[++i];
+        else if (!strcmp(argv[i], "--font") && i + 1 < argc) font = argv[++i];
+        else if (!strcmp(argv[i], "--replies") && i + 1 < argc) options.replies = argv[++i];
+        else if (!strcmp(argv[i], "--identity") && i + 1 < argc) options.ssh.identity = argv[++i];
+        else if (!strcmp(argv[i], "--known-hosts") && i + 1 < argc) options.ssh.known_hosts = argv[++i];
+        else if (!strcmp(argv[i], "--port") && i + 1 < argc) {
+            char *end;
+            long port = strtol(argv[++i], &end, 10);
+            if (*end || port < 1 || port > 65535) return 2;
+            options.ssh.port = (int)port;
+        } else if (!strcmp(argv[i], "--compress")) options.ssh.compression = 1;
+        else if (!strcmp(argv[i], "--record-host") && i + 1 < argc) options.record = argv[++i];
+        else if (!strcmp(argv[i], "--session-report") && i + 1 < argc) options.report = argv[++i];
+        else if (!strcmp(argv[i], "--command") && i + 1 < argc) options.ssh.command = argv[++i];
+        else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%dx%d", &options.width, &options.height) != 2) return 2;
+        } else if (argv[i][0] != '-' && !remote) remote = argv[i];
+        else {
+            fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress] [--command STRING]]\n"
+                  "Common: [--size 800x600] [--font FILE]\n", stderr);
+            return 2;
         }
     }
-    if(record&&fclose(record))failed=true;
-    st_ssh_destroy(dest.ssh);st_window_destroy(w);TTF_Quit();SDL_Quit();if(input)fclose(input);if(reply&&fclose(reply))failed=true;
-    return failed?1:0;
+    if (!gui && ((!options.replay && !remote) || (options.replay && remote) ||
+        (!remote && (options.record || options.report || options.ssh.command)) ||
+        options.width < 64 || options.height < 64 || options.width > 8192 || options.height > 8192)) return 2;
+    if (remote) {
+        if (strlen(remote) >= sizeof(target) || !options.ssh.identity || !options.ssh.known_hosts) return 2;
+        strcpy(target, remote);
+        char *at = strrchr(target, '@');
+        if (!at || at == target || !at[1]) return 2;
+        *at = 0;
+        options.ssh.user = target;
+        options.ssh.host = at + 1;
+    }
+    if (gui) SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    if (!SDL_Init(SDL_INIT_VIDEO) || !TTF_Init()) {
+        fprintf(stderr, "SDL: %s\n", SDL_GetError());
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+    int result = gui ? connect_gui(font) : run_terminal(&options, font, NULL);
+    TTF_Quit();
+    SDL_Quit();
+    return result;
 }

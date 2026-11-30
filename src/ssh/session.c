@@ -20,13 +20,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { CONNECT, HANDSHAKE, VERIFY, AUTH, CHANNEL, MERGE, PTY, SHELL, RUN };
+enum { CONNECT, HANDSHAKE, VERIFY, AUTH, CHANNEL, MERGE, PTY, START, RUN, FINISH, FINISHED };
 struct st_ssh {
     st_ssh_config config;
     LIBSSH2_SESSION *session;
     LIBSSH2_CHANNEL *channel;
     libssh2_socket_t socket;
-    int state, failed, libssh2_started;
+    int state, failed, libssh2_started, exit_status;
 #ifdef _WIN32
     int winsock_started;
 #endif
@@ -121,6 +121,19 @@ static int connect_next(st_ssh *s)
     }
     return fail(s,"Connection failed");
 }
+/* libssh2 initialization stays on the thread that steps the session. */
+static int initialize_ssh(st_ssh *s)
+{
+    if(libssh2_init(0))return fail(s,"libssh2 initialization failed");
+    s->libssh2_started=1;
+    s->session=libssh2_session_init();
+    if(!s->session)return fail(s,"SSH allocation failed");
+    libssh2_session_set_blocking(s->session,0);
+    if(libssh2_session_flag(s->session,LIBSSH2_FLAG_COMPRESS,s->config.compression))
+        return fail(s,"Compression configuration failed");
+    return 0;
+}
+
 st_ssh *st_ssh_create(const st_ssh_config *c)
 {
     if(!c||!c->host||!c->user||!c->identity||!c->known_hosts||c->port<1||c->port>65535)return NULL;
@@ -132,11 +145,6 @@ st_ssh *st_ssh_create(const st_ssh_config *c)
     if(WSAStartup(MAKEWORD(2, 2), &winsock)){fail(s,"Winsock initialization failed");return s;}
     s->winsock_started=1;
 #endif
-    if(libssh2_init(0)){fail(s,"libssh2 initialization failed");return s;}
-    s->libssh2_started=1;
-    s->session=libssh2_session_init();if(!s->session){fail(s,"SSH allocation failed");return s;}
-    libssh2_session_set_blocking(s->session,0);
-    if(libssh2_session_flag(s->session,LIBSSH2_FLAG_COMPRESS,c->compression)){fail(s,"Compression configuration failed");return s;}
     char port[8];snprintf(port,sizeof(port),"%d",c->port);
     struct addrinfo hints={0};hints.ai_socktype=SOCK_STREAM;hints.ai_family=AF_UNSPEC;
     if(getaddrinfo(c->host,port,&hints,&s->addresses)){fail(s,"Host resolution failed");return s;}
@@ -183,6 +191,7 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
         if(!status)return 1;
         if(status < 0)return connect_next(s);
         freeaddrinfo(s->addresses);s->addresses=s->next_address=NULL;
+        if(initialize_ssh(s))return -1;
         break;
     }
     case HANDSHAKE:rc=libssh2_session_handshake(s->session,s->socket);break;
@@ -198,7 +207,10 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
             s->config.size.columns,s->config.size.rows,s->config.size.width,s->config.size.height);
         if(!rc)s->sent=s->config.size;
         break;
-    case SHELL:rc=libssh2_channel_shell(s->channel);break;
+    case START:
+        rc = s->config.command ? libssh2_channel_exec(s->channel, s->config.command)
+                               : libssh2_channel_shell(s->channel);
+        break;
     case RUN:{
         if(s->resizing||(!s->writing&&!same(s->requested,s->sent))){
             if(!s->resizing){s->pending=s->requested;s->resizing=1;}
@@ -223,10 +235,24 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
             else if(n==LIBSSH2_ERROR_EAGAIN||n==0)break;
             else return fail(s,"SSH read failed");
         }
-        return libssh2_channel_eof(s->channel)?0:1;
+        if(!libssh2_channel_eof(s->channel))return 1;
+        if(!s->config.command)return 0;
+        s->state=FINISH;
+        return 1;
     }
+    case FINISH:
+        rc=libssh2_channel_wait_closed(s->channel);
+        if(rc==LIBSSH2_ERROR_EAGAIN)return 1;
+        if(rc)return fail(s,"SSH command channel did not close cleanly");
+        s->exit_status=libssh2_channel_get_exit_status(s->channel);
+        s->state=FINISHED;
+        return 0;
+    case FINISHED:
+        return 0;
     }
     if(rc==LIBSSH2_ERROR_EAGAIN)return 1;
+    if(rc && s->state==AUTH)return fail(s,"Public-key authentication failed. Check the user and private key.");
+    if(rc && s->state==START && s->config.command)return fail(s,"The server refused the remote command.");
     if(rc){char error[100];snprintf(error,sizeof(error),"SSH setup failed at state %d (libssh2 %d)",s->state,rc);return fail(s,error);}
     ++s->state;return 1;
 }
@@ -252,6 +278,7 @@ void st_ssh_destroy(st_ssh *s)
 }
 const char *st_ssh_error(const st_ssh *s){return s?s->error:"SSH allocation failed";}
 int st_ssh_ready(const st_ssh *s){return s&&!s->failed&&s->state==RUN;}
+int st_ssh_exit_status(const st_ssh *s){return s->exit_status;}
 const char *st_ssh_compression(st_ssh *s,int outbound)
-{ const char *m=libssh2_session_methods(s->session,outbound?LIBSSH2_METHOD_COMP_CS:LIBSSH2_METHOD_COMP_SC);return m?m:"unknown"; }
+{ const char *m=s->session?libssh2_session_methods(s->session,outbound?LIBSSH2_METHOD_COMP_CS:LIBSSH2_METHOD_COMP_SC):NULL;return m?m:"unknown"; }
 void st_ssh_stats_get(const st_ssh *s,st_ssh_stats *stats){*stats=s->stats;}
