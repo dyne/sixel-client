@@ -1,49 +1,46 @@
-# sixel-term Linux x86-64 bundle
+# Static Linux releases
 
-Extract the archive and run `sixel-term-linux-x86_64/bin/sixel-term`. Keep its
-`bin`, `libexec`, `lib`, `share` and `notices` directories together. The launcher
-locates its own directory; it does not depend on a developer SDK or current
-working directory. For example:
-
-```sh
-./sixel-term-linux-x86_64/bin/sixel-term alice@server.example \
-  --identity /absolute/path/id_ed25519 --known-hosts /absolute/path/known_hosts \
-  --compress
-./sixel-term-linux-x86_64/bin/sixel-term --replay /absolute/path/host.bin
-```
-
-The verified baseline is Debian 13, Linux x86-64 with glibc 2.41 and a working
-X11 desktop. SDL3 3.2.10, SDL3_ttf 3.2.2 and libssh2 1.11.1 are included, as
-are DejaVu Sans Mono and notices. `runtime-dependencies.json` lists every
-remaining system SONAME and the exact Debian package/version used for
-verification. These include FreeType, HarfBuzz, OpenSSL, zlib, graphics/audio
-and desktop integration libraries used by Debian's SDL build. The system ELF
-loader is `/lib64/ld-linux-x86-64.so.2`. This archive does not bundle glibc or
-claim compatibility with older distributions. Use the manifest to provision
-the documented baseline through the destination system's package manager.
-
-Check the archive against the adjacent `.sha256` file. `SHA256SUMS` inside
-the extracted directory covers its payload and notices. The client bundle
-contains no identity files, host enrollment, user configuration, remote
-producers or test server. See [SSH setup](ssh.md) for explicit key enrollment and launch.
-The remote Linux host supplies si or Xsixel/Window Maker and its own runtime
-dependencies. A local X11 session is needed to display the SDL window.
-
-The source build uses a C11 compiler, CMake >= 3.20, SDL3 >= 3.2, SDL3_ttf
->= 3.2 and libssh2 development packages:
+Download the archive for your machine from the
+[GitHub releases](https://github.com/dyne/sixel-client/releases). The release
+matrix covers x86-64, AArch64, ARM hard-float, and RISC-V 64-bit.
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-python3 tools/package_linux.py --build build --sdk /absolute/runtime-sdk \
-  --work /absolute/fresh-assembly --output /absolute/delivery
+sha256sum --ignore-missing --check SHA256SUMS.txt
+tar -xzf sixel-client-linux-x86_64.tar.gz
+./sixel-client/bin/sixel-client --version
+./sixel-client/bin/sixel-client --replay /absolute/path/to/host.bin
+./sixel-client/bin/sixel-client user@host \
+  --identity /absolute/path/to/id_ed25519 \
+  --known-hosts /absolute/path/to/known_hosts --compress
 ```
 
-The SDK argument identifies the extracted Debian SDL runtime packages and
-their copyright notices; installed system libssh2 supplies its notice. No
-package is installed globally by the assembly script. Use ccache through
-`-DCMAKE_C_COMPILER_LAUNCHER=ccache` when available, with a writable cache.
-The assembly records the selected runtime dependencies and hashes. Test the
-fresh archive extraction with an empty `LD_LIBRARY_PATH`, then rerun the live
-acceptance harness using its launcher to establish installed delivery.
+Keep `bin/` and `share/` together so the client can find its font and X11 locale data.
+The ELF is fully static and opens its window on X11 or XWayland. A display
+server is still required for interactive use. For SSH enrollment and the
+remote examples, see the [project documentation](https://github.com/dyne/sixel-client#readme).
+
+## Build and version the release
+
+GitHub Actions installs a checksum-pinned Dyne musl SDK via
+[`dyne/musl-action`](https://github.com/dyne/musl-action). The SDK's SDL3 profile
+is headless. The build adds static X.Org dependencies to the isolated SDK
+and rebuilds the same SDL3 version with its X11 backend enabled. It retains
+the SDK's SDL3_ttf, font stack, and libssh2.
+
+Run the same recipe with a fresh, writable extraction of the pinned SDK:
+
+```sh
+CC=/path/to/sdk/gcc-musl/bin/x86_64-linux-musl-gcc \
+CXX=/path/to/sdk/gcc-musl/bin/x86_64-linux-musl-g++ \
+  bash tools/build-static-linux.sh /path/to/build-work 0.1.0 /path/to/artifacts
+```
+
+The build verifies architecture and rejects any ELF interpreter or shared
+library dependency. On x86-64 it runs the core CTest suite. Set
+`SIXEL_TEST_X11=1` to run the native Xvfb tests with Python Xlib available.
+A static archive includes the executable, font, X11 locale data and license notices.
+
+A successful first build on `main` publishes `v0.1.0`. Later releases use
+[ietf-tools/semver-action](https://github.com/ietf-tools/semver-action) to
+calculate the next version from Conventional Commits. Publication waits for
+all four Linux builds.

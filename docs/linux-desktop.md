@@ -6,7 +6,7 @@ Build with a C11 compiler, CMake >= 3.20, SDL3 >= 3.2 and SDL3_ttf >= 3.2:
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
-./build/sixel-term --replay tests/fixtures/producers/still-caption/host.bin
+./build/sixel-client --replay tests/fixtures/producers/still-caption/host.bin
 ```
 
 Omit the launcher flag if ccache is unavailable. `--size 1280x720` requests a
@@ -26,7 +26,7 @@ missing from this font display its missing-glyph box. Complete font fallback
 and complex emoji shaping are outside the supported subset.
 
 `cmake --install build --prefix /desired/prefix` installs the executable and
-font/notice under `share/sixel-term/fonts`. The executable first looks there
+font/notice under `share/sixel-client/fonts`. The executable first looks there
 relative to its own `bin/` directory, then uses the source font for build-tree
 runs. `--font` remains available. Runtime dependencies must also be present:
 SDL3, SDL3_ttf, FreeType, HarfBuzz and their platform/system dependencies. This
@@ -93,7 +93,7 @@ Alternatively run the native matrix explicitly:
 
 ```sh
 python3 tests/check_sdl.py build/sixel-sdl-scenario tests/fixtures \
-  /absolute/evidence assets/fonts/DejaVuSansMono.ttf --client build/sixel-term
+  /absolute/evidence assets/fonts/DejaVuSansMono.ttf --client build/sixel-client
 ```
 
 When Python Xlib is extracted locally, set `PYTHONPATH` to its dist-packages

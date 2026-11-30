@@ -7,7 +7,7 @@ still needs no network library. Existing replay arguments continue to work.
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
-./build/sixel-term alice@server.example --identity /absolute/path/id_ed25519 \
+./build/sixel-client alice@server.example --identity /absolute/path/id_ed25519 \
   --known-hosts /absolute/path/known_hosts --port 2222 --compress
 ```
 

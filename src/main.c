@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef SIXEL_BUNDLED_X11_LOCALE
+#include <unistd.h>
+#endif
 
 typedef struct {FILE *file;st_ssh *ssh;bool failed;} destination;
 typedef struct {st_window *window;FILE *record;bool failed;} live_input;
@@ -22,9 +25,19 @@ static void receive(void *user,const void *bytes,size_t length)
 }
 int main(int argc,char **argv)
 {
+    if(argc == 2 && !strcmp(argv[1], "--version")) {
+        puts("sixel-client " SIXEL_VERSION);
+        return 0;
+    }
     char installed_font[4096];
     const char *base=SDL_GetBasePath();
-    if(!base||snprintf(installed_font,sizeof(installed_font),"%s../share/sixel-term/fonts/DejaVuSansMono.ttf",base)>=(int)sizeof(installed_font))return 1;
+    if(!base||snprintf(installed_font,sizeof(installed_font),"%s../share/sixel-client/fonts/DejaVuSansMono.ttf",base)>=(int)sizeof(installed_font))return 1;
+#ifdef SIXEL_BUNDLED_X11_LOCALE
+    char locale[4096];
+    int locale_length = snprintf(locale, sizeof(locale), "%s../share/sixel-client/x11-locale", base);
+    if (locale_length > 0 && (size_t)locale_length < sizeof(locale) && access(locale, R_OK) == 0)
+        SDL_setenv_unsafe("XLOCALEDIR", locale, 0);
+#endif
     FILE *font_probe=fopen(installed_font,"rb");
     const char *path=NULL,*font=font_probe?installed_font:SIXEL_FONT_PATH,*replies=NULL,*remote=NULL,*record_path=NULL,*report_path=NULL;
     int width=800,height=600;st_ssh_config config={0};config.port=22;
@@ -41,7 +54,7 @@ int main(int argc,char **argv)
         else if(!strcmp(argv[i],"--session-report")&&i+1<argc)report_path=argv[++i];
         else if(!strcmp(argv[i],"--size")&&i+1<argc){if(sscanf(argv[++i],"%dx%d",&width,&height)!=2)return 2;}
         else if(argv[i][0]!='-'&&!remote)remote=argv[i];
-        else {fprintf(stderr,"Usage: sixel-term --replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress]\nCommon: [--size 800x600] [--font FILE]\n");return 2;}
+        else {fprintf(stderr,"Usage: sixel-client --replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress]\nCommon: [--size 800x600] [--font FILE]\n");return 2;}
     }
     if((!path&&!remote)||(path&&remote)||(!remote&&(record_path||report_path))||width<64||height<64||width>8192||height>8192)return 2;
     char target[1024];destination dest={0};

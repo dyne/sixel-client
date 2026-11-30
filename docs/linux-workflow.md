@@ -4,10 +4,10 @@ Build and launch using [the Linux bundle recipe](linux-delivery.md) and
 [explicit SSH enrollment](ssh.md). The tested authentication format is an
 unencrypted OpenSSH Ed25519 identity with libssh2's OpenSSL backend. Enroll the
 server's verified public host key and the client's public authentication key
-before starting; neither file is created or modified by sixel-term.
+before starting; neither file is created or modified by sixel-client.
 
 ```sh
-./bin/sixel-term user@host --identity /absolute/private-identity \
+./bin/sixel-client user@host --identity /absolute/private-identity \
   --known-hosts /absolute/known_hosts --compress --size 840x624
 ```
 
@@ -53,7 +53,7 @@ xterm -geometry 40x12+60+70
 
 Choose a free remote display and retain its private authority file only for
 that session. Diagnostics belong in a separate remote log. Drag the titlebar,
-type in the xterm and move to the far screen edge. Ctrl+C in the sixel-term
+type in the xterm and move to the far screen edge. Ctrl+C in the sixel-client
 window stops Xsixel and restores normal terminal input. Resize the viewport,
 then restart Xsixel: its current fixed-size server reads geometry at startup.
 Remove the trial authority file after the server and clients exit.
@@ -66,7 +66,7 @@ Remove the trial authority file after the server and clients exit.
 SDK and the isolated OpenSSH test build described in `ssh.md`:
 
 ```sh
-python3 tools/check_live_desktop.py --client /absolute/bin/sixel-term \
+python3 tools/check_live_desktop.py --client /absolute/bin/sixel-client \
   --si /absolute/si --xsixel /absolute/Xsixel \
   --wmaker-sdk /absolute/wmaker-sdk --sshd-root /absolute/test-openssh-build \
   --producer-libraries /absolute/producer-runtime/lib \

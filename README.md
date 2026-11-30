@@ -1,4 +1,4 @@
-# sixel-term
+# sixel-client
 
 A Linux SIXEL terminal client under development. The streaming decoder and
 indexed image/palette core match the captured xterm profiles. A streaming
@@ -21,7 +21,7 @@ RGB composition with a caller-supplied glyph painter; see the
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
-./build/sixel-term --replay tests/fixtures/producers/still-caption/host.bin
+./build/sixel-client --replay tests/fixtures/producers/still-caption/host.bin
 ```
 
 Build and verification target Linux. Use `-DCMAKE_C_COMPILER_LAUNCHER=ccache`

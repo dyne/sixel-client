@@ -112,7 +112,7 @@ st_window *st_window_create(int width,int height,const char *font,st_vt_output o
 {
     st_window *w=calloc(1,sizeof(*w));if(!w)return NULL;
     w->cursor_on=true;
-    w->window=SDL_CreateWindow("sixel-term",width,height,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    w->window=SDL_CreateWindow("sixel-client",width,height,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if(!w->window)goto fail;
     w->renderer=SDL_CreateRenderer(w->window,NULL);if(!w->renderer)goto fail;
     w->font=TTF_OpenFont(font,10.5f);if(!w->font)goto fail;

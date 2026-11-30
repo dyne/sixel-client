@@ -1,0 +1,163 @@
+name: Linux builds and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sixel-client-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.select.outputs.version }}
+      tag: ${{ steps.select.outputs.tag }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read the release history
+        id: history
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(git tag --merged "$GITHUB_SHA" --sort=-version:refname |
+            awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found=1 }')
+          if [[ -z $previous ]]; then
+            printf 'bootstrap=v0.1.0\n' >> "$GITHUB_OUTPUT"
+          elif [[ $(git rev-parse "$previous^{commit}") == "$GITHUB_SHA" ]]; then
+            printf 'previous=%s\n' "$previous" >> "$GITHUB_OUTPUT"
+            published=$(gh release list --exclude-drafts --json tagName --jq '.[].tagName')
+            if ! grep -Fxq "$previous" <<< "$published"; then
+              printf 'bootstrap=%s\n' "$previous" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            printf 'previous=%s\ncompare=true\n' "$previous" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Calculate the next version
+        id: semver
+        if: steps.history.outputs.compare == 'true'
+        uses: ietf-tools/semver-action@46feaa27e7375da0e3d602721e9fb9573598b880 # v1.12.0
+        with:
+          token: ${{ github.token }}
+          branch: ${{ github.sha }}
+          fromTag: ${{ steps.history.outputs.previous }}
+          noNewCommitBehavior: silent
+          noVersionBumpBehavior: silent
+      - name: Select the build and release versions
+        id: select
+        shell: bash
+        env:
+          BOOTSTRAP: ${{ steps.history.outputs.bootstrap }}
+          NEXT: ${{ steps.semver.outputs.next }}
+          PREVIOUS: ${{ steps.history.outputs.previous }}
+        run: |
+          tag=${BOOTSTRAP:-$NEXT}
+          build_version=${tag:-${PREVIOUS:-v0.1.0}}
+          [[ $build_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ -n $tag && ( -n $BOOTSTRAP || $tag != "$PREVIOUS" ) ]]; then
+            printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          fi
+          printf 'version=%s\n' "${build_version#v}" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Static Linux (${{ matrix.arch }})
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            sdk: x86_64
+            sha256: 3774ec5bbd642f0b85eee5366ac309470233e0da5e22ed726f2d62eee96306b9
+          - arch: aarch64
+            sdk: arm_64
+            sha256: 015019d1800c904c008492328debdb10c773664749cc8e715746994af4aba0f1
+          - arch: armhf
+            sdk: arm_hf
+            sha256: e23bb050021d502c46c37e704cd1e2aeebff11699dd6373388173b5d73836ae3
+          - arch: riscv64
+            sdk: riscv_64
+            sha256: 5d9ed0b6cc934422cd9ea725b117339d01301d67ac40259c701f270e43351670
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install host build and test tools
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          sudo apt-get update
+          packages=(ninja-build pkg-config)
+          if [[ $TARGET_ARCH == x86_64 ]]; then
+            packages+=(python3-xlib xvfb xauth)
+          else
+            packages+=(qemu-user)
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - uses: dyne/musl-action@fe1d1871b096824ddb7aa158f68dd63dabdc9586
+        id: musl
+        with:
+          target_arch: ${{ matrix.sdk }}
+          version: v2.11.1
+          sha256: ${{ matrix.sha256 }}
+      - name: Build and verify the static client
+        env:
+          CC: ${{ steps.musl.outputs.CC }}
+          CXX: ${{ steps.musl.outputs.CXX }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SIXEL_TEST_X11: '1'
+          PYTHONPATH: /usr/lib/python3/dist-packages
+        run: bash tools/build-static-linux.sh "$RUNNER_TEMP/static" "$VERSION" "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/release/sixel-client-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [version, linux]
+    if: github.ref == 'refs/heads/main' && needs.version.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: release
+      - name: Publish the Linux release
+        working-directory: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ $main != "$GITHUB_SHA" ]]; then
+            printf 'A newer main revision will run the release workflow.\n'
+            exit 0
+          fi
+          archives=()
+          for arch in x86_64 aarch64 armhf riscv64; do
+            archive="sixel-client-linux-$arch.tar.gz"
+            test -s "$archive"
+            archives+=("$archive")
+          done
+          sha256sum "${archives[@]}" > SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --generate-notes "${archives[@]}" SHA256SUMS.txt
