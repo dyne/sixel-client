@@ -18,6 +18,14 @@ mkdir -p -- "$work" "$output"
 CC=$(realpath -- "${CC:?set CC to the musl-action compiler output}")
 CXX=$(realpath -- "${CXX:?set CXX to the musl-action compiler output}")
 export CC CXX
+use_ccache=OFF
+dependency_cc=$CC
+dependency_cxx=$CXX
+if [[ ${SIXEL_USE_CCACHE:-1} != 0 ]] && ccache_path=$(command -v ccache); then
+    use_ccache=ON
+    dependency_cc="$ccache_path $CC"
+    dependency_cxx="$ccache_path $CXX"
+fi
 triplet=$("$CC" -dumpmachine)
 case "$triplet" in
     x86_64-linux-musl) arch=x86_64; machine='Advanced Micro Devices X86-64' ;;
@@ -41,11 +49,15 @@ mkdir -p -- "$download_dir" "$work/sources" "$work/notices"
 
 verify_download() {
     local archive=$1 digest=$2 url=$3
-    if [[ ! -f $archive ]]; then
-        curl --fail --silent --show-error --location --retry 3 --output "$archive.part" "$url"
-        mv -- "$archive.part" "$archive"
+    if [[ -f $archive ]]; then
+        if printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --status; then
+            return 0
+        fi
+        printf 'Checksum mismatch for cached %s; downloading a fresh copy.\n' "$archive" >&2
     fi
-    printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --status
+    curl --fail --silent --show-error --location --retry 3 --output "$archive.part" "$url"
+    printf '%s  %s\n' "$digest" "$archive.part" | sha256sum --check
+    mv -- "$archive.part" "$archive"
 }
 
 while read -r digest url; do
@@ -69,7 +81,8 @@ while read -r digest url; do
                     libX11-*) extra+=(--disable-loadable-i18n --disable-specs) ;;
                     libXext-*) extra+=(--disable-malloc0returnsnull) ;;
                 esac
-                CPPFLAGS="-I$sdk_prefix/include" LDFLAGS="-L$sdk_prefix/lib -static" \
+                CC="$dependency_cc" CXX="$dependency_cxx" \
+                    CPPFLAGS="-I$sdk_prefix/include" LDFLAGS="-L$sdk_prefix/lib -static" \
                     ./configure --quiet --prefix="$sdk_prefix" --libdir="$sdk_prefix/lib" \
                     --build="$build_triplet" --host="$triplet" --disable-shared \
                     --enable-static "${extra[@]}" &&
@@ -89,7 +102,7 @@ cmake_sdk=(
     -G Ninja
     "-DCMAKE_TOOLCHAIN_FILE=$toolchain/settings.cmake"
     "-DARCH=$triplet" "-DTOOLCHAIN_PREFIX=$toolchain" "-DTARGET_PREFIX=$sdk_prefix"
-    -DCMAKE_BUILD_TYPE=Release -DFORCE_STATIC=ON -DCCACHE=OFF
+    -DCMAKE_BUILD_TYPE=Release -DFORCE_STATIC=ON "-DCCACHE=$use_ccache"
 )
 cmake -S "$sdl_source" -B "$work/sdl" "${cmake_sdk[@]}" \
     "-DCMAKE_INSTALL_PREFIX=$sdk_prefix" -DCMAKE_INSTALL_LIBDIR=lib \
