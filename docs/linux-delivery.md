@@ -1,8 +1,7 @@
 # Static Linux releases
 
-Download the archive for your machine from the
-[GitHub releases](https://github.com/dyne/sixel-client/releases). The release
-matrix covers x86-64, AArch64, ARM hard-float, and RISC-V 64-bit.
+Download the Linux x86-64 archive from the
+[GitHub releases](https://github.com/dyne/sixel-client/releases).
 
 ```sh
 sha256sum --ignore-missing --check SHA256SUMS.txt
@@ -44,4 +43,4 @@ A static archive includes the executable, font, X11 locale data and license noti
 A successful first build on `main` publishes `v0.1.0`. Later releases use
 [ietf-tools/semver-action](https://github.com/ietf-tools/semver-action) to
 calculate the next version from Conventional Commits. Publication waits for
-all four Linux builds.
+the Linux x86-64 and Windows x64 builds.
