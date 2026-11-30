@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "sdl/frontend.h"
 #include "ssh/session.h"
+#include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,10 +39,10 @@ int main(int argc,char **argv)
     if (locale_length > 0 && (size_t)locale_length < sizeof(locale) && access(locale, R_OK) == 0)
         SDL_setenv_unsafe("XLOCALEDIR", locale, 0);
 #endif
-    FILE *font_probe=fopen(installed_font,"rb");
+    SDL_IOStream *font_probe=SDL_IOFromFile(installed_font,"rb");
     const char *path=NULL,*font=font_probe?installed_font:SIXEL_FONT_PATH,*replies=NULL,*remote=NULL,*record_path=NULL,*report_path=NULL;
     int width=800,height=600;st_ssh_config config={0};config.port=22;
-    if(font_probe)fclose(font_probe);
+    if(font_probe)SDL_CloseIO(font_probe);
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--replay")&&i+1<argc)path=argv[++i];
         else if(!strcmp(argv[i],"--font")&&i+1<argc)font=argv[++i];

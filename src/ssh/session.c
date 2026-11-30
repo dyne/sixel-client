@@ -1,46 +1,123 @@
 /* SPDX-License-Identifier: MIT */
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#else
 #define _POSIX_C_SOURCE 200809L
-#include "session.h"
-#include <libssh2.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#endif
+#include "session.h"
+#include <libssh2.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 enum { CONNECT, HANDSHAKE, VERIFY, AUTH, CHANNEL, MERGE, PTY, SHELL, RUN };
 struct st_ssh {
     st_ssh_config config;
     LIBSSH2_SESSION *session;
     LIBSSH2_CHANNEL *channel;
-    int socket, state, failed;
+    libssh2_socket_t socket;
+    int state, failed, libssh2_started;
+#ifdef _WIN32
+    int winsock_started;
+#endif
     struct addrinfo *addresses, *next_address;
     st_ssh_size requested, sent, pending;
     int resizing;
     unsigned char queue[1024*1024];
     size_t start, end, writing;
     st_ssh_stats stats;
-    struct timespec began;
+    uint64_t began_ms;
     char error[160];
 };
 static int fail(st_ssh *s,const char *message)
 { s->failed=1;snprintf(s->error,sizeof(s->error),"%s",message);return -1; }
 static int same(st_ssh_size a,st_ssh_size b)
 { return a.rows==b.rows&&a.columns==b.columns&&a.width==b.width&&a.height==b.height; }
+
+static uint64_t monotonic_ms(void)
+{
+#ifdef _WIN32
+    return GetTickCount64();
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+#endif
+}
+
+static void close_socket(libssh2_socket_t fd)
+{
+#ifdef _WIN32
+    closesocket(fd);
+#else
+    close(fd);
+#endif
+}
+
+static libssh2_socket_t start_connect(const struct addrinfo *a)
+{
+#ifdef _WIN32
+    libssh2_socket_t fd = WSASocketW(a->ai_family, a->ai_socktype, a->ai_protocol,
+                                    NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    if(fd == LIBSSH2_INVALID_SOCKET) return fd;
+    unsigned long nonblocking = 1;
+    if(ioctlsocket(fd, FIONBIO, &nonblocking) == 0 &&
+       (connect(fd, a->ai_addr, (int)a->ai_addrlen) == 0 || WSAGetLastError() == WSAEWOULDBLOCK))
+        return fd;
+#else
+    libssh2_socket_t fd = socket(a->ai_family, a->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a->ai_protocol);
+    if(fd == LIBSSH2_INVALID_SOCKET) return fd;
+    if(connect(fd, a->ai_addr, a->ai_addrlen) == 0 || errno == EINPROGRESS)
+        return fd;
+#endif
+    close_socket(fd);
+    return LIBSSH2_INVALID_SOCKET;
+}
+
+/* Return 0 while pending, 1 once connected and -1 to try the next address. */
+static int connect_status(libssh2_socket_t fd)
+{
+    int error = 0;
+#ifdef _WIN32
+    /* Winsock reports failed nonblocking connects through the exception set. */
+    fd_set writable, exceptional;
+    FD_ZERO(&writable);
+    FD_ZERO(&exceptional);
+    FD_SET(fd, &writable);
+    FD_SET(fd, &exceptional);
+    struct timeval now = {0};
+    int ready = select(0, NULL, &writable, &exceptional, &now);
+    if(ready <= 0) return ready;
+    int length = sizeof(error);
+    if(getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *)&error, &length) || error) return -1;
+#else
+    struct pollfd pending = {fd, POLLOUT, 0};
+    int ready = poll(&pending, 1, 0);
+    if(ready < 0 && errno == EINTR) return 0;
+    if(ready <= 0) return ready;
+    socklen_t length = sizeof(error);
+    if(getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) || error) return -1;
+#endif
+    return 1;
+}
+
 static int connect_next(st_ssh *s)
 {
-    if(s->socket>=0){close(s->socket);s->socket=-1;}
+    if(s->socket != LIBSSH2_INVALID_SOCKET){close_socket(s->socket);s->socket=LIBSSH2_INVALID_SOCKET;}
     while(s->next_address){
         struct addrinfo *a=s->next_address;s->next_address=a->ai_next;
-        int fd=socket(a->ai_family,a->ai_socktype|SOCK_NONBLOCK|SOCK_CLOEXEC,a->ai_protocol);
-        if(fd<0)continue;
-        if(!connect(fd,a->ai_addr,a->ai_addrlen)||errno==EINPROGRESS){s->socket=fd;return 1;}
-        close(fd);
+        s->socket = start_connect(a);
+        if(s->socket != LIBSSH2_INVALID_SOCKET)return 1;
     }
     return fail(s,"Connection failed");
 }
@@ -48,9 +125,15 @@ st_ssh *st_ssh_create(const st_ssh_config *c)
 {
     if(!c||!c->host||!c->user||!c->identity||!c->known_hosts||c->port<1||c->port>65535)return NULL;
     st_ssh *s=calloc(1,sizeof(*s));if(!s)return NULL;
-    s->socket=-1;s->config=*c;s->requested=c->size;
-    clock_gettime(CLOCK_MONOTONIC,&s->began);
+    s->socket=LIBSSH2_INVALID_SOCKET;s->config=*c;s->requested=c->size;
+    s->began_ms=monotonic_ms();
+#ifdef _WIN32
+    WSADATA winsock;
+    if(WSAStartup(MAKEWORD(2, 2), &winsock)){fail(s,"Winsock initialization failed");return s;}
+    s->winsock_started=1;
+#endif
     if(libssh2_init(0)){fail(s,"libssh2 initialization failed");return s;}
+    s->libssh2_started=1;
     s->session=libssh2_session_init();if(!s->session){fail(s,"SSH allocation failed");return s;}
     libssh2_session_set_blocking(s->session,0);
     if(libssh2_session_flag(s->session,LIBSSH2_FLAG_COMPRESS,c->compression)){fail(s,"Compression configuration failed");return s;}
@@ -92,15 +175,13 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
 {
     if(!s||s->failed)return -1;
     int rc=0;
-    if(s->state<RUN){
-        struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
-        if(now.tv_sec-s->began.tv_sec>=30)return fail(s,"SSH setup timed out");
-    }
+    if(s->state < RUN && monotonic_ms() - s->began_ms >= 30000)
+        return fail(s,"SSH setup timed out");
     switch(s->state){
     case CONNECT:{
-        struct pollfd p={s->socket,POLLOUT,0};if(poll(&p,1,0)<=0)return 1;
-        int error=0;socklen_t n=sizeof(error);
-        if(getsockopt(s->socket,SOL_SOCKET,SO_ERROR,&error,&n)||error)return connect_next(s);
+        int status = connect_status(s->socket);
+        if(!status)return 1;
+        if(status < 0)return connect_next(s);
         freeaddrinfo(s->addresses);s->addresses=s->next_address=NULL;
         break;
     }
@@ -153,10 +234,21 @@ void st_ssh_destroy(st_ssh *s)
 {
     if(!s)return;
     /* Abort the owned socket first: no close handshake can stall the GUI. */
-    if(s->socket>=0){shutdown(s->socket,SHUT_RDWR);close(s->socket);}
+    if(s->socket != LIBSSH2_INVALID_SOCKET){
+#ifdef _WIN32
+        shutdown(s->socket, SD_BOTH);
+#else
+        shutdown(s->socket, SHUT_RDWR);
+#endif
+        close_socket(s->socket);
+    }
     if(s->session)libssh2_session_free(s->session);
     if(s->addresses)freeaddrinfo(s->addresses);
-    free(s);libssh2_exit();
+    if(s->libssh2_started)libssh2_exit();
+#ifdef _WIN32
+    if(s->winsock_started)WSACleanup();
+#endif
+    free(s);
 }
 const char *st_ssh_error(const st_ssh *s){return s?s->error:"SSH allocation failed";}
 int st_ssh_ready(const st_ssh *s){return s&&!s->failed&&s->state==RUN;}

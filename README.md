@@ -1,6 +1,6 @@
 # sixel-client
 
-A Linux SIXEL terminal client under development. The streaming decoder and
+A SIXEL terminal client for Linux and Windows. The streaming decoder and
 indexed image/palette core match the captured xterm profiles. A streaming
 headless VT host provides text cells, SIXEL dispatch, capability replies and
 terminal input encoding. The SDL3 desktop client replays local VT files with
@@ -17,6 +17,24 @@ The `sixel-vt` library also uses only the C runtime. It exposes a text grid and
 RGB composition with a caller-supplied glyph painter; see the
 [supported VT subset and replay contract](docs/vt-host.md).
 
+## Windows x64
+
+Download and extract `sixel-client-windows-x86_64.zip` from the
+[latest release](https://github.com/dyne/sixel-client/releases/latest).
+Keep the extracted directory together so the client can find its font.
+Run it from PowerShell with a VT capture or an SSH destination.
+
+```powershell
+.\sixel-client\bin\sixel-client.exe --replay C:\captures\session.bin
+.\sixel-client\bin\sixel-client.exe user@host --identity "$env:USERPROFILE\.ssh\id_ed25519" --known-hosts "$env:USERPROFILE\.ssh\known_hosts"
+```
+
+The release uses native MSVC and static vcpkg libraries. See
+[the release workflow](.github/workflows/release.yml) for the configure,
+build, and install commands.
+
+## Linux development
+
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
@@ -24,7 +42,7 @@ ctest --test-dir build -C Release --output-on-failure
 ./build/sixel-client --replay tests/fixtures/producers/still-caption/host.bin
 ```
 
-Build and verification target Linux. Use `-DCMAKE_C_COMPILER_LAUNCHER=ccache`
+Use `-DCMAKE_C_COMPILER_LAUNCHER=ccache`
 when available. Python 3 is required for the fixture contract test.
 The desktop build requires SDL3 >= 3.2, SDL3_ttf >= 3.2 and libssh2 development packages;
 see the [Linux desktop recipe and evidence](docs/linux-desktop.md).

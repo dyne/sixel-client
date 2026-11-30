@@ -1,0 +1,2 @@
+# The fixture contract includes byte-for-byte hashes of captured files.
+tests/fixtures/** -text

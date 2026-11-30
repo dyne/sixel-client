@@ -1,4 +1,4 @@
-name: Linux builds and release
+name: Linux and Windows builds and release
 
 on:
   push:
@@ -123,13 +123,76 @@ jobs:
         run: bash tools/build-static-linux.sh "$RUNNER_TEMP/static" "$VERSION" "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: linux-${{ matrix.arch }}
+          name: release-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/release/sixel-client-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           compression-level: 0
 
+  windows:
+    name: Native Windows (x86_64)
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: microsoft/vcpkg
+          ref: 9eec002df1cd109f8f104cd966a763daf9751489 # 2026.10.16, matches vcpkg.json
+          path: vcpkg
+          persist-credentials: false
+      - name: Build and test with MSVC
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $build = Join-Path $env:RUNNER_TEMP build
+          .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+          cmake -S . -B $build -G 'Visual Studio 17 2022' -A x64 `
+            "-DCMAKE_TOOLCHAIN_FILE=$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+            '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>' `
+            "-DSIXEL_BUILD_VERSION=$env:VERSION"
+          cmake --build $build --config Release --parallel
+          ctest --test-dir $build -C Release --output-on-failure --no-tests=error
+      - name: Package and smoke-test the Windows ZIP
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SDL_VIDEO_DRIVER: windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $build = Join-Path $env:RUNNER_TEMP build
+          $stage = Join-Path $env:RUNNER_TEMP 'stage/sixel-client'
+          $archive = Join-Path $env:RUNNER_TEMP sixel-client-windows-x86_64.zip
+          cmake --install $build --config Release --prefix $stage
+          Copy-Item -LiteralPath LICENSE, docs/decoder-provenance.md -Destination $stage
+          $licenses = New-Item -ItemType Directory -Path (Join-Path $stage licenses)
+          Get-ChildItem -Path "$build/vcpkg_installed/x64-windows-static/share/*/copyright" -File |
+            ForEach-Object {
+              Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $licenses.FullName "$($_.Directory.Name).txt")
+            }
+          foreach ($source in 'sixel', 'palette') {
+            $header = (Get-Content -Raw "src/sixel/$source.c") -split '(?m)^#include ', 2
+            Set-Content -LiteralPath (Join-Path $licenses.FullName "xterm-$source.txt") -Value $header[0]
+          }
+          Compress-Archive -LiteralPath $stage -DestinationPath $archive
+          $extracted = Join-Path $env:RUNNER_TEMP 'extracted client'
+          Expand-Archive -LiteralPath $archive -DestinationPath $extracted
+          ./tests/check_windows_package.ps1 (Join-Path $extracted sixel-client) $env:VERSION
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-windows-x86_64
+          path: ${{ runner.temp }}/sixel-client-windows-x86_64.zip
+          if-no-files-found: error
+          compression-level: 0
+
   publish:
-    needs: [version, linux]
+    needs: [version, linux, windows]
     if: github.ref == 'refs/heads/main' && needs.version.outputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
@@ -137,10 +200,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: linux-*
+          pattern: release-*
           merge-multiple: true
           path: release
-      - name: Publish the Linux release
+      - name: Publish the Linux and Windows release
         working-directory: release
         shell: bash
         env:
@@ -158,6 +221,9 @@ jobs:
             test -s "$archive"
             archives+=("$archive")
           done
+          windows_archive=sixel-client-windows-x86_64.zip
+          test -s "$windows_archive"
+          archives+=("$windows_archive")
           sha256sum "${archives[@]}" > SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --generate-notes "${archives[@]}" SHA256SUMS.txt

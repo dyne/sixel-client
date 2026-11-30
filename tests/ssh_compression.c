@@ -29,6 +29,6 @@ int main(void)
         libssh2_session_free(session);
     libssh2_exit();
     if (!usable)
-        fputs("SDK libssh2 lacks zlib@openssh.com in one or both directions\n", stderr);
+        fputs("libssh2 lacks zlib@openssh.com in one or both directions\n", stderr);
     return !usable;
 }
