@@ -1,0 +1,165 @@
+/* SPDX-License-Identifier: MIT */
+#define _POSIX_C_SOURCE 200809L
+#include "session.h"
+#include <libssh2.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+enum { CONNECT, HANDSHAKE, VERIFY, AUTH, CHANNEL, MERGE, PTY, SHELL, RUN };
+struct st_ssh {
+    st_ssh_config config;
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    int socket, state, failed;
+    struct addrinfo *addresses, *next_address;
+    st_ssh_size requested, sent, pending;
+    int resizing;
+    unsigned char queue[1024*1024];
+    size_t start, end, writing;
+    st_ssh_stats stats;
+    struct timespec began;
+    char error[160];
+};
+static int fail(st_ssh *s,const char *message)
+{ s->failed=1;snprintf(s->error,sizeof(s->error),"%s",message);return -1; }
+static int same(st_ssh_size a,st_ssh_size b)
+{ return a.rows==b.rows&&a.columns==b.columns&&a.width==b.width&&a.height==b.height; }
+static int connect_next(st_ssh *s)
+{
+    if(s->socket>=0){close(s->socket);s->socket=-1;}
+    while(s->next_address){
+        struct addrinfo *a=s->next_address;s->next_address=a->ai_next;
+        int fd=socket(a->ai_family,a->ai_socktype|SOCK_NONBLOCK|SOCK_CLOEXEC,a->ai_protocol);
+        if(fd<0)continue;
+        if(!connect(fd,a->ai_addr,a->ai_addrlen)||errno==EINPROGRESS){s->socket=fd;return 1;}
+        close(fd);
+    }
+    return fail(s,"Connection failed");
+}
+st_ssh *st_ssh_create(const st_ssh_config *c)
+{
+    if(!c||!c->host||!c->user||!c->identity||!c->known_hosts||c->port<1||c->port>65535)return NULL;
+    st_ssh *s=calloc(1,sizeof(*s));if(!s)return NULL;
+    s->socket=-1;s->config=*c;s->requested=c->size;
+    clock_gettime(CLOCK_MONOTONIC,&s->began);
+    if(libssh2_init(0)){fail(s,"libssh2 initialization failed");return s;}
+    s->session=libssh2_session_init();if(!s->session){fail(s,"SSH allocation failed");return s;}
+    libssh2_session_set_blocking(s->session,0);
+    if(libssh2_session_flag(s->session,LIBSSH2_FLAG_COMPRESS,c->compression)){fail(s,"Compression configuration failed");return s;}
+    char port[8];snprintf(port,sizeof(port),"%d",c->port);
+    struct addrinfo hints={0};hints.ai_socktype=SOCK_STREAM;hints.ai_family=AF_UNSPEC;
+    if(getaddrinfo(c->host,port,&hints,&s->addresses)){fail(s,"Host resolution failed");return s;}
+    s->next_address=s->addresses;connect_next(s);
+    return s;
+}
+static int verify(st_ssh *s)
+{
+    size_t length;int type;const char *key=libssh2_session_hostkey(s->session,&length,&type);
+    (void)type;
+    LIBSSH2_KNOWNHOSTS *hosts=libssh2_knownhost_init(s->session);
+    if(!key||!hosts){if(hosts)libssh2_knownhost_free(hosts);return fail(s,"Host-key inspection failed");}
+    int result=libssh2_knownhost_readfile(hosts,s->config.known_hosts,LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    char enrolled[1024];
+    if(s->config.port==22)result=result<0?-1:snprintf(enrolled,sizeof(enrolled),"%s",s->config.host);
+    else result=result<0?-1:snprintf(enrolled,sizeof(enrolled),"[%s]:%d",s->config.host,s->config.port);
+    int match=LIBSSH2_KNOWNHOST_CHECK_FAILURE;
+    if(result>=0&&result<(int)sizeof(enrolled))
+        match=libssh2_knownhost_check(hosts,enrolled,key,length,
+            LIBSSH2_KNOWNHOST_TYPE_PLAIN|LIBSSH2_KNOWNHOST_KEYENC_RAW,NULL);
+    libssh2_knownhost_free(hosts);
+    return match==LIBSSH2_KNOWNHOST_CHECK_MATCH?0:fail(s,"Host and port key verification refused (before authentication)");
+}
+void st_ssh_output(void *user,const void *bytes,size_t length)
+{
+    st_ssh *s=user;if(!s||s->failed)return;
+    if(length>sizeof(s->queue)-s->end&&s->start&&!s->writing){
+        memmove(s->queue,s->queue+s->start,s->end-s->start);s->end-=s->start;s->start=0;
+    }
+    if(length>sizeof(s->queue)-s->end){fail(s,"SSH output queue exhausted");return;}
+    memcpy(s->queue+s->end,bytes,length);s->end+=length;
+}
+void st_ssh_resize(st_ssh *s,st_ssh_size size)
+{ s->requested=size;if(s->state<PTY)s->config.size=size; }
+int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user)
+{
+    if(!s||s->failed)return -1;
+    int rc=0;
+    if(s->state<RUN){
+        struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
+        if(now.tv_sec-s->began.tv_sec>=30)return fail(s,"SSH setup timed out");
+    }
+    switch(s->state){
+    case CONNECT:{
+        struct pollfd p={s->socket,POLLOUT,0};if(poll(&p,1,0)<=0)return 1;
+        int error=0;socklen_t n=sizeof(error);
+        if(getsockopt(s->socket,SOL_SOCKET,SO_ERROR,&error,&n)||error)return connect_next(s);
+        freeaddrinfo(s->addresses);s->addresses=s->next_address=NULL;
+        break;
+    }
+    case HANDSHAKE:rc=libssh2_session_handshake(s->session,s->socket);break;
+    case VERIFY:if(verify(s))return -1;break;
+    case AUTH:rc=libssh2_userauth_publickey_fromfile(s->session,s->config.user,NULL,s->config.identity,"");break;
+    case CHANNEL:
+        s->channel=libssh2_channel_open_session(s->session);
+        rc=s->channel?0:libssh2_session_last_errno(s->session);break;
+    case MERGE:rc=libssh2_channel_handle_extended_data2(s->channel,LIBSSH2_CHANNEL_EXTENDED_DATA_MERGE);break;
+    case PTY:
+        /* Stable request arguments across EAGAIN; latest resize follows startup. */
+        rc=libssh2_channel_request_pty_ex(s->channel,"xterm",5,NULL,0,
+            s->config.size.columns,s->config.size.rows,s->config.size.width,s->config.size.height);
+        if(!rc)s->sent=s->config.size;
+        break;
+    case SHELL:rc=libssh2_channel_shell(s->channel);break;
+    case RUN:{
+        if(s->resizing||(!s->writing&&!same(s->requested,s->sent))){
+            if(!s->resizing){s->pending=s->requested;s->resizing=1;}
+            rc=libssh2_channel_request_pty_size_ex(s->channel,s->pending.columns,s->pending.rows,s->pending.width,s->pending.height);
+            if(!rc){s->sent=s->pending;s->resizing=0;}
+            else if(rc!=LIBSSH2_ERROR_EAGAIN)return fail(s,"PTY resize failed");
+            /* Complete a pending control request before another operation. */
+            if(rc==LIBSSH2_ERROR_EAGAIN)return 1;
+        }
+        if(s->start<s->end){
+            if(!s->writing)s->writing=s->end-s->start;
+            ssize_t n=libssh2_channel_write(s->channel,(const char *)s->queue+s->start,s->writing);
+            ++s->stats.writes;
+            if(n==LIBSSH2_ERROR_EAGAIN)++s->stats.write_would_block;
+            if(n>0){if((size_t)n<s->writing)++s->stats.short_writes;s->start+=(size_t)n;s->writing=0;if(s->start==s->end)s->start=s->end=0;}
+            else if(n!=0&&n!=LIBSSH2_ERROR_EAGAIN)return fail(s,"SSH write failed");
+        }
+        for(int i=0;i<4;++i){
+            unsigned char bytes[4096];ssize_t n=libssh2_channel_read(s->channel,(char *)bytes,sizeof(bytes));
+            ++s->stats.reads;
+            if(n>0){if(receive)receive(user,bytes,(size_t)n);}
+            else if(n==LIBSSH2_ERROR_EAGAIN||n==0)break;
+            else return fail(s,"SSH read failed");
+        }
+        return libssh2_channel_eof(s->channel)?0:1;
+    }
+    }
+    if(rc==LIBSSH2_ERROR_EAGAIN)return 1;
+    if(rc){char error[100];snprintf(error,sizeof(error),"SSH setup failed at state %d (libssh2 %d)",s->state,rc);return fail(s,error);}
+    ++s->state;return 1;
+}
+void st_ssh_destroy(st_ssh *s)
+{
+    if(!s)return;
+    /* Abort the owned socket first: no close handshake can stall the GUI. */
+    if(s->socket>=0){shutdown(s->socket,SHUT_RDWR);close(s->socket);}
+    if(s->session)libssh2_session_free(s->session);
+    if(s->addresses)freeaddrinfo(s->addresses);
+    free(s);libssh2_exit();
+}
+const char *st_ssh_error(const st_ssh *s){return s?s->error:"SSH allocation failed";}
+int st_ssh_ready(const st_ssh *s){return s&&!s->failed&&s->state==RUN;}
+const char *st_ssh_compression(st_ssh *s,int outbound)
+{ const char *m=libssh2_session_methods(s->session,outbound?LIBSSH2_METHOD_COMP_CS:LIBSSH2_METHOD_COMP_SC);return m?m:"unknown"; }
+void st_ssh_stats_get(const st_ssh *s,st_ssh_stats *stats){*stats=s->stats;}

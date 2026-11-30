@@ -48,6 +48,19 @@ def native_rgb(window,width,height,connection):
     return b''.join(bytes((raw[i+2],raw[i+1],raw[i])) if little else raw[i+1:i+4] for i in range(0,len(raw),4))
 
 
+def terminal_windows(connection):
+    from Xlib.error import BadWindow
+    result=[]
+    for window in connection.screen().root.query_tree().children:
+        try:
+            if window.get_wm_name()=='sixel-term':result.append(window)
+        except BadWindow:
+            # A prior owned process can destroy its window between tree and
+            # property requests. Continue discovery of the new live client.
+            continue
+    return result
+
+
 def settled_native(window,width,height,connection,process,label,expected=None):
     previous=None;stable=0
     def ready():
@@ -97,14 +110,14 @@ def main():
                         try:
                             with Path(str(prefix)+'.log').open('wb') as log:process=subprocess.Popen(command,env=env,stdout=log,stderr=log)
                             wait(lambda:Path(str(prefix)+'.tiny-ready').exists(),process,name+' before tiny resize')
-                            window=next(w for w in connection.screen().root.query_tree().children if w.get_wm_name()=='sixel-term')
+                            window=wait(lambda:next(iter(terminal_windows(connection)),None),process,name+' window')
                             window.configure(width=8,height=8);connection.sync()
                             wait(lambda:Path(str(prefix)+'.tiny-observed').exists(),process,name+' tiny resize')
                             check(name+'/native-forced-tiny',lambda:eq((window.get_geometry().width,window.get_geometry().height,process.poll()),(8,8,None)))
                             window.configure(width=width,height=height);connection.sync()
                             wait(lambda:Path(str(prefix)+'.ready').exists(),process,name)
                             meta=json.loads(Path(str(prefix)+'.json').read_text());cpu=ppm(Path(str(prefix)+'.ppm'));render=ppm(Path(str(prefix)+'-render.ppm'))
-                            windows=[w for w in connection.screen().root.query_tree().children if w.get_wm_name()=='sixel-term']
+                            windows=terminal_windows(connection)
                             assert len(windows)==1,len(windows)
                             rgb=native_rgb(windows[0],width,height,connection)
                             Path(str(prefix)+'-native.ppm').write_bytes(f'P6\n{width} {height}\n255\n'.encode()+rgb)
@@ -180,7 +193,7 @@ def main():
             command=[str(args.client.resolve()),'--replay',str(text.resolve()),'--replies',str(reply_file)]
             with prefix.with_suffix('.log').open('wb') as log:client=subprocess.Popen(command,env=env,stdout=log,stderr=log)
             try:
-                window=wait(lambda:next((w for w in connection.screen().root.query_tree().children if w.get_wm_name()=='sixel-term'),None),client,'production CLI')
+                window=wait(lambda:next(iter(terminal_windows(connection)),None),client,'production CLI')
                 from Xlib import XK,protocol
                 from Xlib.ext import xtest
                 geometry=window.get_geometry();before=settled_native(window,geometry.width,geometry.height,connection,client,'CLI first complete text frame')

@@ -4,7 +4,10 @@ A Linux SIXEL terminal client under development. The streaming decoder and
 indexed image/palette core match the captured xterm profiles. A streaming
 headless VT host provides text cells, SIXEL dispatch, capability replies and
 terminal input encoding. The SDL3 desktop client replays local VT files with
-text, graphics and input. SSH transport is pending.
+text, graphics and input. It also connects one authenticated SSH PTY using
+an explicit identity and enrolled host/port key; see [SSH setup](docs/ssh.md).
+The [Linux desktop workflow](docs/linux-workflow.md) and
+[Linux bundle recipe](docs/linux-delivery.md) cover si and Xsixel/Window Maker.
 
 The `sixel-core` static library uses only the C runtime, with no X11, Xt, SDL or
 network dependency. Its per-session API exposes explicit cursor, scroll and
@@ -23,7 +26,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Build and verification target Linux. Use `-DCMAKE_C_COMPILER_LAUNCHER=ccache`
 when available. Python 3 is required for the fixture contract test.
-The desktop build requires SDL3 >= 3.2 and SDL3_ttf >= 3.2 development packages;
+The desktop build requires SDL3 >= 3.2, SDL3_ttf >= 3.2 and libssh2 development packages;
 see the [Linux desktop recipe and evidence](docs/linux-desktop.md).
 Use `-DSIXEL_DESKTOP=OFF` for a headless build with no SDL, X11 or font dependency.
 
