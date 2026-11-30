@@ -133,6 +133,8 @@ jobs:
     needs: version
     runs-on: windows-2025
     timeout-minutes: 45
+    env:
+      VCPKG_TARGET_TRIPLET: x64-windows-static-release
     defaults:
       run:
         shell: pwsh
@@ -152,11 +154,18 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $build = Join-Path $env:RUNNER_TEMP build
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $visualStudio) { throw 'MSVC installation not found' }
+          Import-Module (Join-Path $visualStudio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $visualStudio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Get-Command cl.exe -ErrorAction Stop
           .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
-          cmake -S . -B $build -G 'Visual Studio 17 2022' -A x64 `
+          cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
             "-DCMAKE_TOOLCHAIN_FILE=$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
-            '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>' `
+            "-DVCPKG_OVERLAY_TRIPLETS=$PWD/tools/vcpkg-triplets" `
+            "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TARGET_TRIPLET" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
             "-DSIXEL_BUILD_VERSION=$env:VERSION"
           cmake --build $build --config Release --parallel
           ctest --test-dir $build -C Release --output-on-failure --no-tests=error
@@ -172,7 +181,7 @@ jobs:
           cmake --install $build --config Release --prefix $stage
           Copy-Item -LiteralPath LICENSE, docs/decoder-provenance.md -Destination $stage
           $licenses = New-Item -ItemType Directory -Path (Join-Path $stage licenses)
-          Get-ChildItem -Path "$build/vcpkg_installed/x64-windows-static/share/*/copyright" -File |
+          Get-ChildItem -Path "$build/vcpkg_installed/$env:VCPKG_TARGET_TRIPLET/share/*/copyright" -File |
             ForEach-Object {
               Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $licenses.FullName "$($_.Directory.Name).txt")
             }
