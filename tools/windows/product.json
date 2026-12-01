@@ -1,0 +1,14 @@
+{
+  "name": "sixel-client",
+  "publisher": "Dyne",
+  "homepage": "https://github.com/dyne/sixel-client",
+  "description": "SIXEL terminal client for replay and SSH",
+  "executable": "sixel-client.exe",
+  "guiExecutable": "sixel-client-gui.exe",
+  "binaryDirectory": "bin",
+  "silentShortcut": "create",
+  "license": "MIT",
+  "licenseFile": "../../LICENSE",
+  "copyright": "Copyright (c) 2026 sixel-client contributors",
+  "iconFile": null
+}

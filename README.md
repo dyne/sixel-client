@@ -20,21 +20,24 @@ RGB composition with a caller-supplied glyph painter; see the
 
 ## Windows x64
 
-Download and extract `sixel-client-windows-x86_64.zip` from the
-[latest release](https://github.com/dyne/sixel-client/releases/latest).
-Keep the extracted directory together so the client can find its font.
-Run it from PowerShell without arguments for the connection form, or pass a
-VT capture or SSH destination.
+Download the [Windows x64 installer](https://github.com/dyne/sixel-client/releases/latest/download/sixel-client-windows-x86_64-setup.exe).
+Run Setup, then open **sixel-client** from the Start Menu to connect to a host.
+Setup installs for the current user without requiring administrator access.
+
+The command-line executable is under `bin` in the install directory.
+From PowerShell, using the default installation directory:
 
 ```powershell
-.\sixel-client\bin\sixel-client.exe
-.\sixel-client\bin\sixel-client.exe --replay C:\captures\session.bin
-.\sixel-client\bin\sixel-client.exe user@host --identity "$env:USERPROFILE\.ssh\id_ed25519" --known-hosts "$env:USERPROFILE\.ssh\known_hosts"
+$client = "$env:LOCALAPPDATA\Programs\sixel-client\bin\sixel-client.exe"
+& $client --replay C:\captures\session.bin
+& $client user@host --identity "$env:USERPROFILE\.ssh\id_ed25519" --known-hosts "$env:USERPROFILE\.ssh\known_hosts"
 ```
 
-The release uses native MSVC and static vcpkg libraries. See
-[the release workflow](.github/workflows/release.yml) for the configure,
-build, and install commands.
+The release uses native MSVC and static vcpkg libraries. With Inno Setup 6
+installed, run `cmake --build build --config Release --target win-installer`
+from a configured Windows build to generate Setup in `build/installer`.
+See the [release workflow](.github/workflows/release.yml) for the configure
+and test commands.
 
 ## Linux development
 

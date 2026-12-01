@@ -9,7 +9,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $client = Join-Path $Package 'bin/sixel-client.exe'
 $font = Join-Path $Package 'share/sixel-client/fonts/DejaVuSansMono.ttf'
 if (-not (Test-Path -LiteralPath $font -PathType Leaf)) { throw 'Packaged font is missing' }
-if ((& $client --version) -cne "sixel-client $Version") { throw 'Wrong version in Windows ZIP' }
+if ((& $client --version) -cne "sixel-client $Version") { throw 'Wrong version in installed Windows client' }
 
 $replay = Join-Path $env:RUNNER_TEMP 'windows replay.bin'
 $replies = Join-Path $env:RUNNER_TEMP 'windows replies.bin'
@@ -28,7 +28,7 @@ try {
     if (-not $app.WaitForExit(5000) -or $app.ExitCode -ne 0) { throw 'SDL window did not close cleanly' }
     $actual = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($replies))
     if ($actual -cne ([string]$esc + '[?63;4c')) { throw 'Unexpected VT capability reply from the packaged client' }
-    Write-Output 'Packaged Windows client opened a native SDL window, replied to a SIXEL replay, and closed cleanly.'
+    Write-Output 'Installed Windows client opened a native SDL window, replied to a SIXEL replay, and closed cleanly.'
 } finally {
     if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
     $app.Dispose()
@@ -57,7 +57,7 @@ try {
         $peer.Dispose()
     }
     if (-not $app.WaitForExit(5000) -or $app.ExitCode -ne 1) { throw 'SSH client did not report the interrupted handshake' }
-    Write-Output 'Packaged Windows client connected through Winsock and handled an interrupted SSH handshake.'
+    Write-Output 'Installed Windows client connected through Winsock and handled an interrupted SSH handshake.'
 } finally {
     $listener.Stop()
     if ($null -ne $app) {
