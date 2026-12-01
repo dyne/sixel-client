@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Dyne.org foundation
+# SPDX-License-Identifier: MIT
 """Generate application VERSIONINFO/ICON resources or an Inno Setup include."""
 
 import argparse
