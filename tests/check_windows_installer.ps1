@@ -18,6 +18,47 @@ $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) "$($product.name)
 $marker = Join-Path $upgradePath 'user-owned.txt'
 $silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 
+# WScript.Shell can convert Unicode shortcut data through the ANSI code page.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+
+public static class UnicodeShortcut
+{
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,
+                                 int capacity, IntPtr findData, uint flags);
+        [PreserveSig] int GetIDList(out IntPtr list);
+        [PreserveSig] int SetIDList(IntPtr list);
+        [PreserveSig] int GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder text, int capacity);
+        [PreserveSig] int SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+        [PreserveSig] int GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int capacity);
+    }
+
+    public static string[] Read(string shortcut)
+    {
+        var type = Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"));
+        var shell = Activator.CreateInstance(type);
+        try {
+            ((IPersistFile)shell).Load(shortcut, 0);
+            var link = (IShellLinkW)shell;
+            var target = new StringBuilder(32768);
+            var work = new StringBuilder(32768);
+            Marshal.ThrowExceptionForHR(link.GetPath(target, target.Capacity, IntPtr.Zero, 0));
+            Marshal.ThrowExceptionForHR(link.GetWorkingDirectory(work, work.Capacity));
+            return new[] { target.ToString(), work.ToString() };
+        } finally {
+            Marshal.FinalReleaseComObject(shell);
+        }
+    }
+}
+'@
+
 function Invoke-Setup([string]$Executable, [string]$Arguments) {
     $process = Start-Process -FilePath $Executable -ArgumentList $Arguments -PassThru
     try {
@@ -43,11 +84,11 @@ function Assert-Registration([string]$ExpectedVersion, [string]$Path) {
         throw 'Unexpected per-user Installed Apps registration'
     }
     if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'Start Menu shortcut is missing' }
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    $actualTarget, $actualDirectory = [UnicodeShortcut]::Read($shortcut)
     $target = Join-Path $Path "bin/$($product.guiExecutable)"
-    if ((Full-Path $link.TargetPath) -ine (Full-Path $target) -or
-        (Full-Path $link.WorkingDirectory) -ine (Full-Path $Path)) {
-        throw "Start Menu shortcut target '$($link.TargetPath)' and working directory '$($link.WorkingDirectory)' did not match '$target' and '$Path'"
+    if ((Full-Path $actualTarget) -ine (Full-Path $target) -or
+        (Full-Path $actualDirectory) -ine (Full-Path $Path)) {
+        throw "Start Menu shortcut target '$actualTarget' and working directory '$actualDirectory' did not match '$target' and '$Path'"
     }
     if (Test-Path -LiteralPath $desktop) { throw 'A default install created a desktop shortcut' }
 }
