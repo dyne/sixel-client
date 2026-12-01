@@ -133,8 +133,11 @@ if ($Fixture) {
 if (-not $Receipt) { throw 'A receipt path is required for the release installer' }
 $metadata = (Get-Item -LiteralPath $Installer).VersionInfo
 $fixedVersion = '{0}.{1}.{2}' -f $metadata.ProductMajorPart, $metadata.ProductMinorPart, $metadata.ProductBuildPart
+# Inno fills the remainder of its reserved version-resource strings with spaces.
 if ($fixedVersion -cne $Version -or $metadata.ProductPrivatePart -ne 0 -or
-    $metadata.CompanyName -cne $product.publisher -or $metadata.ProductName -cne $product.name) {
+    "$($metadata.ProductVersion)".TrimEnd() -cne $Version -or
+    "$($metadata.CompanyName)".TrimEnd() -cne $product.publisher -or
+    "$($metadata.ProductName)".TrimEnd() -cne $product.name) {
     $metadata | Format-List CompanyName, ProductName, FileVersion, ProductVersion, ProductMajorPart,
         ProductMinorPart, ProductBuildPart, ProductPrivatePart | Out-Host
     throw "Unexpected Windows Setup version metadata for $Version"
