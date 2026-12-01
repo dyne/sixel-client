@@ -184,8 +184,12 @@ try {
         Start-Sleep -Milliseconds 200
     } while ($clock.Elapsed.TotalSeconds -lt 20)
     if (-not $app) { throw 'The Start Menu shortcut did not open the SSH connection form' }
-    if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000) -or $app.ExitCode -ne 0) {
-        throw 'Installed SSH connection form did not close cleanly'
+    # Keep a process handle for the app launched by Explorer, so its status is available after exit.
+    $null = $app.Handle
+    if (-not $app.CloseMainWindow()) { throw 'Could not close the installed SSH connection form' }
+    if (-not $app.WaitForExit(5000)) { throw 'Installed SSH connection form stayed open' }
+    if ($app.ExitCode -ne 0) {
+        throw "Installed SSH connection form exited with status '$($app.ExitCode)'"
     }
     Write-Output 'The installed Start Menu shortcut opened the SSH connection form.'
 } finally {
