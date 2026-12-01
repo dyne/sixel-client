@@ -20,11 +20,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { CONNECT, HANDSHAKE, VERIFY, AUTH, CHANNEL, MERGE, PTY, START, RUN, FINISH, FINISHED };
+#ifdef SIXEL_HAS_XSIXEL
+#include "xsixel.h"
+#endif
+
+enum { CONNECT, HANDSHAKE, VERIFY, AUTH, XSIXEL_SETUP, CHANNEL, MERGE, PTY, START,
+       RUN, FINISH, XSIXEL_RELEASE, FINISHED };
 struct st_ssh {
     st_ssh_config config;
     LIBSSH2_SESSION *session;
     LIBSSH2_CHANNEL *channel;
+#ifdef SIXEL_HAS_XSIXEL
+    st_xsixel *xsixel;
+#endif
     libssh2_socket_t socket;
     int state, failed, libssh2_started, exit_status;
 #ifdef _WIN32
@@ -134,12 +142,25 @@ static int initialize_ssh(st_ssh *s)
     return 0;
 }
 
+int st_ssh_xsixel_available(void)
+{
+#ifdef SIXEL_HAS_XSIXEL
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 st_ssh *st_ssh_create(const st_ssh_config *c)
 {
     if(!c||!c->host||!c->user||!c->identity||!c->known_hosts||c->port<1||c->port>65535)return NULL;
     st_ssh *s=calloc(1,sizeof(*s));if(!s)return NULL;
     s->socket=LIBSSH2_INVALID_SOCKET;s->config=*c;s->requested=c->size;
     s->began_ms=monotonic_ms();
+    if(c->xsixel && (!st_ssh_xsixel_available() || c->command)){
+        fail(s,"Xsixel requires an embedded payload and cannot be combined with a command");
+        return s;
+    }
 #ifdef _WIN32
     WSADATA winsock;
     if(WSAStartup(MAKEWORD(2, 2), &winsock)){fail(s,"Winsock initialization failed");return s;}
@@ -183,7 +204,7 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
 {
     if(!s||s->failed)return -1;
     int rc=0;
-    if(s->state < RUN && monotonic_ms() - s->began_ms >= 30000)
+    if(s->state < RUN && monotonic_ms() - s->began_ms >= (s->state >= XSIXEL_SETUP && s->config.xsixel ? 120000 : 30000))
         return fail(s,"SSH setup timed out");
     switch(s->state){
     case CONNECT:{
@@ -197,6 +218,20 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
     case HANDSHAKE:rc=libssh2_session_handshake(s->session,s->socket);break;
     case VERIFY:if(verify(s))return -1;break;
     case AUTH:rc=libssh2_userauth_publickey_fromfile(s->session,s->config.user,NULL,s->config.identity,"");break;
+    case XSIXEL_SETUP:
+#ifdef SIXEL_HAS_XSIXEL
+        if(s->config.xsixel){
+            if(!s->xsixel){
+                s->xsixel=st_xsixel_create();
+                if(!s->xsixel)return fail(s,"Xsixel setup allocation failed");
+            }
+            int setup=st_xsixel_step(s->xsixel,s->session);
+            if(setup<0)return fail(s,st_xsixel_error(s->xsixel));
+            if(setup>0)return 1;
+            s->config.command=st_xsixel_command(s->xsixel);
+        }
+#endif
+        break;
     case CHANNEL:
         s->channel=libssh2_channel_open_session(s->session);
         rc=s->channel?0:libssh2_session_last_errno(s->session);break;
@@ -245,6 +280,20 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
         if(rc==LIBSSH2_ERROR_EAGAIN)return 1;
         if(rc)return fail(s,"SSH command channel did not close cleanly");
         s->exit_status=libssh2_channel_get_exit_status(s->channel);
+        if(s->config.xsixel){
+            s->began_ms=monotonic_ms();
+            s->state=XSIXEL_RELEASE;
+            return 1;
+        }
+        s->state=FINISHED;
+        return 0;
+    case XSIXEL_RELEASE:
+#ifdef SIXEL_HAS_XSIXEL
+        if(monotonic_ms() - s->began_ms >= 5000)return fail(s,"Xsixel cleanup timed out");
+        rc=st_xsixel_release(s->xsixel);
+        if(rc<0)return fail(s,st_xsixel_error(s->xsixel));
+        if(rc>0)return 1;
+#endif
         s->state=FINISHED;
         return 0;
     case FINISHED:
@@ -269,6 +318,9 @@ void st_ssh_destroy(st_ssh *s)
         close_socket(s->socket);
     }
     if(s->session)libssh2_session_free(s->session);
+#ifdef SIXEL_HAS_XSIXEL
+    st_xsixel_destroy(s->xsixel);
+#endif
     if(s->addresses)freeaddrinfo(s->addresses);
     if(s->libssh2_started)libssh2_exit();
 #ifdef _WIN32

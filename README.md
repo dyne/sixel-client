@@ -6,7 +6,8 @@ headless VT host provides text cells, SIXEL dispatch, capability replies and
 terminal input encoding. The SDL3 desktop client replays local VT files with
 text, graphics and input. Launch it without arguments to open the SSH
 connection form. It can start an interactive shell or run a command using a
-private key and an enrolled host key. See [SSH setup](docs/ssh.md).
+private key and an enrolled host key. Builds with an embedded Xsixel can also
+open a remote X11 session in the SIXEL window. See [SSH setup](docs/ssh.md).
 The [Linux desktop workflow](docs/linux-workflow.md) and
 [Linux bundle recipe](docs/linux-delivery.md) cover si and Xsixel/Window Maker.
 

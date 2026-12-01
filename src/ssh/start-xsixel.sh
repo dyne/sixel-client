@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+dir=$1
+server=
+terminal=
+cleanup() {
+    if [ -n "$terminal" ]; then kill "$terminal" 2>/dev/null || :; fi
+    if [ -n "$server" ]; then kill "$server" 2>/dev/null || :; fi
+    if [ -n "$terminal" ]; then wait "$terminal" 2>/dev/null || :; fi
+    if [ -n "$server" ]; then wait "$server" 2>/dev/null || :; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+umask 077
+# Keep this session's inode even if another connection updates the installed copy.
+ln -- "$dir/upload/Xsixel" "$dir/upload/session-Xsixel"
+mv -fT -- "$dir/upload/Xsixel" "${HOME:?}/.local/lib/xsixel/Xsixel"
+
+export XAUTHORITY="$dir/authority"
+: >"$XAUTHORITY"
+cookie=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+[ "${#cookie}" -eq 32 ]
+# FamilyWild with an empty display number. Xsixel chooses the display via -displayfd.
+printf 'ffff 0000 0000 0012 4d49542d4d414749432d434f4f4b49452d31 0010 %s\n' "$cookie" |
+    xauth -q -f "$XAUTHORITY" nmerge -
+
+# Give the background server the SSH PTY stdin so device replies and input reach it.
+exec 3<&0
+"$dir/upload/session-Xsixel" -auth "$XAUTHORITY" -nolisten tcp -displayfd 4 <&3 3<&- 4>"$dir/display" &
+server=$!
+exec 3<&-
+
+attempt=0
+until [ -s "$dir/display" ]; do
+    if ! kill -0 "$server" 2>/dev/null || [ "$attempt" -ge 200 ]; then
+        printf '%s\n' 'Xsixel did not start. Check its runtime libraries, XKB data and fonts on this host.' >&2
+        exit 1
+    fi
+    sleep 0.05
+    attempt=$((attempt + 1))
+done
+IFS= read -r display < "$dir/display"
+case "$display" in ''|*[!0-9]*) exit 1;; esac
+export DISPLAY=":$display"
+# Some X11 clients require an authority entry for the exact display.
+printf 'add %s . %s\n' "$DISPLAY" "$cookie" | xauth -q -f "$XAUTHORITY"
+unset cookie
+xterm -fn fixed &
+terminal=$!
+wait "$terminal"
+terminal=

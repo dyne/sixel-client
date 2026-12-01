@@ -10,7 +10,9 @@ typedef struct {
     int port, compression;
     st_ssh_size size;
     const char *command; /* NULL opens a shell, otherwise send an SSH exec request. */
+    int xsixel; /* Start the bundled X11 server instead of running command or a shell. */
 } st_ssh_config;
+int st_ssh_xsixel_available(void);
 /* Creation resolves DNS synchronously and may run on a worker. After handoff,
  * all operations are nonblocking and belong to the stepping thread. Config
  * strings must live until destruction. No credentials or host files are modified. */

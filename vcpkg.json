@@ -5,5 +5,11 @@
     { "name": "libssh2", "default-features": false, "features": ["openssl", "zlib"] },
     { "name": "sdl3", "default-features": false },
     { "name": "sdl3-ttf", "features": ["harfbuzz"] }
-  ]
+  ],
+  "features": {
+    "xsixel": {
+      "description": "Enable decompression of an embedded Xsixel binary",
+      "dependencies": ["zstd"]
+    }
+  }
 }
