@@ -118,7 +118,7 @@ jobs:
           path: ${{ runner.temp }}/sixel-ccache
           key: linux-ccache-v2-${{ matrix.arch }}-${{ matrix.sha256 }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/*.c', 'tools/build-static-linux.sh', 'tools/static-sources.txt') }}-${{ needs.version.outputs.version }}
           restore-keys: linux-ccache-v2-${{ matrix.arch }}-${{ matrix.sha256 }}-
-      - uses: dyne/musl-action@fe1d1871b096824ddb7aa158f68dd63dabdc9586
+      - uses: dyne/musl-action@3c63a2da9febc7764e3a94cf1b9e2d16f712044d
         id: musl
         with:
           target_arch: ${{ matrix.sdk }}
