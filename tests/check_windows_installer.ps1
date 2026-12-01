@@ -29,6 +29,10 @@ function Invoke-Setup([string]$Executable, [string]$Arguments) {
     }
 }
 
+function Full-Path([string]$Path) {
+    if ($Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
+}
+
 function Assert-Registration([string]$ExpectedVersion, [string]$Path) {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
     $entry = @(Get-ItemProperty $key | Where-Object DisplayName -eq $product.name)
@@ -41,8 +45,9 @@ function Assert-Registration([string]$ExpectedVersion, [string]$Path) {
     if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'Start Menu shortcut is missing' }
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     $target = Join-Path $Path "bin/$($product.guiExecutable)"
-    if ($link.TargetPath -ine $target -or $link.WorkingDirectory -ine $Path) {
-        throw 'Start Menu shortcut points to the wrong application or directory'
+    if ((Full-Path $link.TargetPath) -ine (Full-Path $target) -or
+        (Full-Path $link.WorkingDirectory) -ine (Full-Path $Path)) {
+        throw "Start Menu shortcut target '$($link.TargetPath)' and working directory '$($link.WorkingDirectory)' did not match '$target' and '$Path'"
     }
     if (Test-Path -LiteralPath $desktop) { throw 'A default install created a desktop shortcut' }
 }
@@ -110,7 +115,7 @@ try {
     Pop-Location
 }
 
-$client = Join-Path $defaultPath "bin/$($product.executable)"
+$client = Full-Path (Join-Path $defaultPath "bin/$($product.executable)")
 $installedProduct = (Get-Item -LiteralPath $client).VersionInfo
 if ($installedProduct.ProductVersion -cne $Version -or $installedProduct.CompanyName -cne $product.publisher -or
     $installedProduct.ProductName -cne $product.name) { throw 'Unexpected installed client version metadata' }
@@ -124,7 +129,7 @@ try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
         $app = Get-Process -Name sixel-client -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -ieq $client -and $_.MainWindowTitle -ceq 'sixel-client | Connect' } |
+            Where-Object { (Full-Path $_.Path) -ieq $client -and $_.MainWindowTitle -ceq 'sixel-client | Connect' } |
             Select-Object -First 1
         if ($app) { break }
         Start-Sleep -Milliseconds 200
