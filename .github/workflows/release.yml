@@ -168,6 +168,43 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Cache the Inno Setup compiler download
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/inno-download
+          key: inno-6.4.3-f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b
+      - name: Install Inno Setup 6.4.3
+        timeout-minutes: 5
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $downloads = (New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'inno-download')).FullName
+          $archive = Join-Path $downloads 'innosetup-6.4.3.exe'
+          $sha256 = 'f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b'
+          if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $sha256) {
+            $url = "https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe?run=$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+            curl.exe --fail --silent --show-error --location --retry 3 --retry-all-errors --connect-timeout 15 --max-time 60 --output "$archive.part" $url
+            if ((Get-FileHash -LiteralPath "$archive.part").Hash -ne $sha256) { throw 'Inno Setup compiler checksum mismatch' }
+            Move-Item -LiteralPath "$archive.part" -Destination $archive -Force
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'InnoSetup643'
+          $setup = Start-Process -FilePath $archive -ArgumentList "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$dir""" -Wait -PassThru
+          $compiler = Join-Path $dir 'ISCC.exe'
+          if ($setup.ExitCode -ne 0 -or !(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup compiler did not install' }
+          "ISCC=$compiler" >> $env:GITHUB_ENV
+      - name: Verify the interactive wizard and install the upgrade fixture
+        timeout-minutes: 5
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'setup-fixture-stage'
+          $output = Join-Path $env:RUNNER_TEMP 'setup-fixture'
+          $bin = (New-Item -ItemType Directory -Path (Join-Path $stage bin)).FullName
+          $fonts = (New-Item -ItemType Directory -Path (Join-Path $stage 'share/sixel-client/fonts')).FullName
+          $fixture = Join-Path $env:WINDIR 'System32/where.exe'
+          Copy-Item -LiteralPath $fixture -Destination (Join-Path $bin 'sixel-client.exe')
+          Copy-Item -LiteralPath $fixture -Destination (Join-Path $bin 'sixel-client-gui.exe')
+          Copy-Item -LiteralPath assets/fonts/DejaVuSansMono.ttf -Destination $fonts
+          Copy-Item -LiteralPath LICENSE -Destination $stage
+          ./tools/windows/build-installer.ps1 -Version 0.0.1 -Stage $stage -OutputDirectory $output
+          ./tests/check_windows_installer.ps1 -Installer (Join-Path $output 'sixel-client-windows-x86_64-setup.exe') -Version 0.0.1 -Fixture
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: microsoft/vcpkg
@@ -224,34 +261,30 @@ jobs:
             "-DSIXEL_BUILD_VERSION=$env:VERSION"
           cmake --build $build --config Release --parallel
           ctest --test-dir $build -C Release --output-on-failure --no-tests=error
-      - name: Package and smoke-test the Windows ZIP
+      - name: Build and verify the Windows installer
+        timeout-minutes: 8
         env:
           VERSION: ${{ needs.version.outputs.version }}
           SDL_VIDEO_DRIVER: windows
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $build = Join-Path $env:RUNNER_TEMP build
-          $stage = Join-Path $env:RUNNER_TEMP 'stage/sixel-client'
-          $archive = Join-Path $env:RUNNER_TEMP sixel-client-windows-x86_64.zip
-          cmake --install $build --config Release --prefix $stage
-          Copy-Item -LiteralPath LICENSE, docs/decoder-provenance.md -Destination $stage
-          $licenses = New-Item -ItemType Directory -Path (Join-Path $stage licenses)
-          Get-ChildItem -Path "$build/vcpkg_installed/$env:VCPKG_TARGET_TRIPLET/share/*/copyright" -File |
-            ForEach-Object {
-              Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $licenses.FullName "$($_.Directory.Name).txt")
-            }
-          foreach ($source in 'sixel', 'palette') {
-            $header = (Get-Content -Raw "src/sixel/$source.c") -split '(?m)^#include ', 2
-            Set-Content -LiteralPath (Join-Path $licenses.FullName "xterm-$source.txt") -Value $header[0]
-          }
-          Compress-Archive -LiteralPath $stage -DestinationPath $archive
-          $extracted = Join-Path $env:RUNNER_TEMP 'extracted client'
-          Expand-Archive -LiteralPath $archive -DestinationPath $extracted
-          ./tests/check_windows_package.ps1 (Join-Path $extracted sixel-client) $env:VERSION
+          cmake --build $build --config Release --target win-installer
+          $installer = Join-Path $build 'installer/sixel-client-windows-x86_64-setup.exe'
+          $receipt = Join-Path $build 'installer/windows-installer.json'
+          ./tests/check_windows_installer.ps1 -Installer $installer -Version $env:VERSION -Receipt $receipt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: windows-installer-logs
+          path: ${{ runner.temp }}/installer-smoke/*.log
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-windows-x86_64
-          path: ${{ runner.temp }}/sixel-client-windows-x86_64.zip
+          path: |
+            ${{ runner.temp }}/build/installer/sixel-client-windows-x86_64-setup.exe
+            ${{ runner.temp }}/build/installer/windows-installer.json
           if-no-files-found: error
           compression-level: 0
 
@@ -279,10 +312,16 @@ jobs:
             printf 'A newer main revision will run the release workflow.\n'
             exit 0
           fi
-          archives=(sixel-client-linux-x86_64.tar.gz sixel-client-windows-x86_64.zip)
-          for archive in "${archives[@]}"; do
-            test -s "$archive"
+          windows=sixel-client-windows-x86_64-setup.exe
+          assets=(sixel-client-linux-x86_64.tar.gz "$windows")
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
           done
-          sha256sum "${archives[@]}" > SHA256SUMS.txt
+          digest=$(sha256sum -- "$windows" | cut -d ' ' -f1)
+          jq -e --arg filename "$windows" --arg digest "$digest" --arg version "${TAG#v}" --arg sha "$GITHUB_SHA" \
+            '.asset == $filename and .sha256 == $digest and .version == $version and .commit == $sha
+             and .architecture == "x86_64" and .scope == "current-user" and .authenticode == "NotSigned"' \
+            windows-installer.json > /dev/null
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --generate-notes "${archives[@]}" SHA256SUMS.txt
+            --generate-notes "${assets[@]}" SHA256SUMS.txt

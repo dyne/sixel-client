@@ -93,6 +93,36 @@ if(SIXEL_DESKTOP)
   endif()
   install(TARGETS sixel-client RUNTIME DESTINATION bin)
   install(FILES assets/fonts/DejaVuSansMono.ttf assets/fonts/LICENSE.dejavu DESTINATION share/sixel-client/fonts)
+  if(WIN32)
+    enable_language(RC)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    add_executable(sixel-client-gui WIN32 src/sdl/windows_launcher.c)
+    target_link_libraries(sixel-client-gui PRIVATE user32)
+    install(TARGETS sixel-client-gui RUNTIME DESTINATION bin)
+
+    set(windows_tools "${CMAKE_CURRENT_SOURCE_DIR}/tools/windows")
+    set(windows_product "${windows_tools}/product.json")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/windows-version.txt" CONTENT "${PROJECT_VERSION}\n")
+    foreach(app IN ITEMS sixel-client sixel-client-gui)
+      set(rc "${CMAKE_CURRENT_BINARY_DIR}/${app}-version.rc")
+      add_custom_command(OUTPUT "${rc}"
+        COMMAND Python3::Interpreter "${windows_tools}/product_metadata.py" rc
+          --product "${windows_product}" --version "${PROJECT_VERSION}" --exe "${app}.exe" --output "${rc}"
+        DEPENDS "${windows_tools}/product_metadata.py" "${windows_product}"
+          "${CMAKE_CURRENT_BINARY_DIR}/windows-version.txt" VERBATIM)
+      target_sources(${app} PRIVATE "${rc}")
+    endforeach()
+
+    set(installer_dependencies)
+    if(VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
+      list(APPEND installer_dependencies -DependencyShare "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share")
+    endif()
+    add_custom_target(win-installer
+      COMMAND pwsh -NoProfile -File "${windows_tools}/build-installer.ps1"
+        -Version "${PROJECT_VERSION}" -Build "${CMAKE_BINARY_DIR}" -Configuration "$<CONFIG>"
+        -OutputDirectory "${CMAKE_BINARY_DIR}/installer" -Python "${Python3_EXECUTABLE}" ${installer_dependencies}
+      DEPENDS sixel-client sixel-client-gui USES_TERMINAL VERBATIM)
+  endif()
 endif()
 
 add_executable(sixel-fixture-compare src/fixture_compare.c)
