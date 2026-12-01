@@ -35,6 +35,7 @@ function Assert-Registration([string]$ExpectedVersion, [string]$Path) {
     if ($entry.Count -ne 1 -or $entry[0].Publisher -cne $product.publisher -or
         $entry[0].DisplayVersion -cne $ExpectedVersion -or
         $entry[0].InstallLocation.TrimEnd('\') -ine $Path.TrimEnd('\')) {
+        $entry | Select-Object DisplayName, Publisher, DisplayVersion, InstallLocation | Format-List | Out-Host
         throw 'Unexpected per-user Installed Apps registration'
     }
     if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'Start Menu shortcut is missing' }

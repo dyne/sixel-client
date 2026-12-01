@@ -21,6 +21,7 @@ DefaultGroupName={#ProductName}
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 LicenseFile={#ProductLicenseFile}
+UninstallDisplayName={#ProductName}
 UninstallDisplayIcon={app}{#ProductBinSuffix}\{#ProductGuiExe}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
