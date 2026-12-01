@@ -73,6 +73,50 @@ without the flag both are `none`.
 For the live producer workflow, sanitized directional recordings and Linux
 delivery, see [Linux desktop over SSH](linux-workflow.md).
 
+## Embedded Xsixel
+
+Configure the client with a built Linux x86_64 Xsixel executable. Install the
+`zstd` command and a Zstd development package with the static CMake target.
+On Windows, enable the optional vcpkg manifest feature with
+`-DVCPKG_MANIFEST_FEATURES=xsixel` and make the `zstd` command available on PATH.
+
+```sh
+cmake -S . -B build -DSIXEL_XSIXEL_BINARY=/path/to/xserver/build-xsixel/hw/xsixel/Xsixel
+cmake --build build --config Release
+```
+
+The build compresses the executable and embeds the resulting Zstd frame with
+[incbin](https://github.com/graphitemaster/incbin). No separate runtime payload
+file is needed. The payload must be built for the SSH host, regardless of the
+client's platform. Omitting `SIXEL_XSIXEL_BINARY` builds the ordinary client.
+
+Select **Start an Xsixel X11 session** in the connection form or run:
+
+```sh
+./build/sixel-client user@host --identity "$HOME/.ssh/id_ed25519" \
+  --known-hosts "$HOME/.ssh/known_hosts" --xsixel
+```
+
+The client verifies the host, authenticates, decompresses Xsixel locally and
+uploads it via SCP. It creates `~/.local/lib/xsixel/` as needed, stages the
+upload there and atomically installs it as `~/.local/lib/xsixel/Xsixel`.
+The SSH host needs a home directory that allows executable files, legacy
+SCP support, at least two SSH session channels, `xauth`, `xterm`, `xkbcomp`,
+XKB data and X11 fonts including `fixed`. A dynamically linked Xsixel also
+needs its shared libraries on the host. See [the Xsixel build and runtime dependencies](https://github.com/jaromil/xlibre/blob/97e112799/hw/xsixel/README.md).
+
+Xsixel chooses a free local display, uses a private Xauthority cookie and
+renders directly into the SSH PTY. The remote xterm opens on that display.
+From its shell you can start additional X11 applications using the inherited
+`DISPLAY` and `XAUTHORITY`. Exit the initial xterm to end the session. The
+installed binary persists between sessions. The authority file and upload
+staging are removed on exit or disconnect. Choose the SIXEL window size
+before connecting.
+
+With the remote dependencies installed locally, configure both
+`SIXEL_SSH_TESTS=ON` and `SIXEL_DESKTOP_TESTS=ON` to enable the loopback Xsixel
+integration test. Run it with `ctest --test-dir build -R '^ssh-xsixel$' --output-on-failure`.
+
 ## Controlled tests
 
 The opt-in integration test requires OpenSSH server/client tools and Python 3:

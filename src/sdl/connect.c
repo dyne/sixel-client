@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { HOST, USER, PORT, IDENTITY, KNOWN_HOSTS, COMMAND, CONNECT };
+enum { HOST, USER, PORT, IDENTITY, KNOWN_HOSTS, COMMAND, XSIXEL, CONNECT };
 enum { FORM_WIDTH = 680, FORM_HEIGHT = 530, MIN_WIDTH = 550, MIN_HEIGHT = 516 };
 static const SDL_Color background = {17, 22, 27, 255};
 static const SDL_Color field_bg = {24, 31, 37, 255};
@@ -30,8 +30,9 @@ typedef struct {
     SDL_Window *window;
     SDL_Renderer *renderer;
     TTF_Font *heading, *label, *input;
-    field fields[CONNECT];
+    field fields[XSIXEL];
     SDL_FRect controls[CONNECT + 1];
+    st_connect_form *form;
     size_t cursor, anchor;
     int focus;
     float x, y, width, scale;
@@ -127,7 +128,7 @@ static float text_width(prompt *p, const char *value, size_t count)
 static void focus(prompt *p, int index)
 {
     p->focus = index;
-    p->cursor = index < CONNECT ? strlen(p->fields[index].value) : 0;
+    p->cursor = index < XSIXEL ? strlen(p->fields[index].value) : 0;
     p->anchor = p->cursor;
 }
 
@@ -154,6 +155,7 @@ static bool layout(prompt *p)
     p->controls[PORT] = (SDL_FRect){x + width - 90, y + 65, 90, 36};
     for (int i = IDENTITY; i <= COMMAND; ++i)
         p->controls[i] = (SDL_FRect){x, y + (i - 1) * 65, width, 36};
+    p->controls[XSIXEL] = (SDL_FRect){x, y + 305, 210, 26};
     p->controls[CONNECT] = (SDL_FRect){x + width - 116, y + 351, 116, 40};
     return true;
 }
@@ -164,6 +166,10 @@ static bool draw_field(prompt *p, int index, SDL_FPoint mouse)
 {
     SDL_FRect rect = p->controls[index];
     const field *f = &p->fields[index];
+    if (index == COMMAND && p->form->xsixel)
+        return text(p, p->label, f->label, muted, rect.x, rect.y - 20, 0) &&
+               box(p->renderer, rect, field_bg, border) &&
+               text(p, p->input, "Xsixel opens a remote xterm", muted, rect.x + 11, rect.y + 8, 0);
     bool focused = p->focus == index;
     SDL_Color outline = focused ? accent : SDL_PointInRectFloat(&mouse, &rect) ? muted : border;
     if (!text(p, p->label, f->label, ink, rect.x, rect.y - 20, 0) ||
@@ -213,8 +219,17 @@ static bool render(prompt *p)
     if (!color(p->renderer, background) || !SDL_RenderClear(p->renderer) ||
         !text(p, p->heading, "Connect to a host", ink, p->x, p->y, 0) ||
         !text(p, p->label, "Use a private key and a verified host entry.", muted, p->x, p->y + 35, 0)) return false;
-    for (int i = 0; i < CONNECT; ++i)
+    for (int i = 0; i < XSIXEL; ++i)
         if (!draw_field(p, i, mouse)) return false;
+    if (p->form->xsixel_available) {
+        SDL_FRect option = p->controls[XSIXEL];
+        SDL_FRect check = {option.x, option.y + 4, 17, 17};
+        SDL_Color edge = p->focus == XSIXEL || SDL_PointInRectFloat(&mouse, &option) ? accent : border;
+        if (!box(p->renderer, check, p->form->xsixel ? accent : field_bg, edge) ||
+            (p->form->xsixel && !text(p, p->label, "x", background, check.x + 5, check.y, 0)) ||
+            !text(p, p->label, "Start an Xsixel X11 session", ink, option.x + 26, option.y + 5, 0))
+            return false;
+    }
     SDL_FRect button = p->controls[CONNECT];
     if (p->focus == CONNECT) {
         SDL_FRect ring = {button.x - 3, button.y - 3, button.w + 6, button.h + 6};
@@ -314,7 +329,7 @@ int st_connect_prompt(st_connect_form *form, const char *font, const char *messa
         {"Private key", "Path to your SSH private key", form->identity, sizeof(form->identity)},
         {"Known hosts", "Path to your known_hosts file", form->known_hosts, sizeof(form->known_hosts)},
         {"Command (optional)", "Leave empty for an interactive shell", form->command, sizeof(form->command)}
-    }, .message = message, .error = error};
+    }, .form = form, .message = message, .error = error};
     int result = -1;
     p.window = SDL_CreateWindow("sixel-client | Connect", FORM_WIDTH, FORM_HEIGHT,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
@@ -342,19 +357,26 @@ int st_connect_prompt(st_connect_form *form, const char *font, const char *messa
             SDL_KeyboardEvent key = event.key;
             if (key.key == SDLK_TAB) {
                 int direction = key.mod & SDL_KMOD_SHIFT ? CONNECT : 1;
-                focus(&p, (p.focus + direction) % (CONNECT + 1));
+                int next = (p.focus + direction) % (CONNECT + 1);
+                while ((next == XSIXEL && !form->xsixel_available) || (next == COMMAND && form->xsixel))
+                    next = (next + direction) % (CONNECT + 1);
+                focus(&p, next);
+            } else if (p.focus == XSIXEL && key.key == SDLK_SPACE) {
+                if (!key.repeat) form->xsixel = !form->xsixel;
             } else if (key.key == SDLK_RETURN || key.key == SDLK_KP_ENTER) submit = !key.repeat;
             else if (key.key == SDLK_ESCAPE) {
                 result = 0;
                 break;
-            } else if (p.focus < CONNECT) edit_key(&p, key);
-        } else if (event.type == SDL_EVENT_TEXT_INPUT && event.text.windowID == id && p.focus < CONNECT) {
+            } else if (p.focus < XSIXEL) edit_key(&p, key);
+        } else if (event.type == SDL_EVENT_TEXT_INPUT && event.text.windowID == id && p.focus < XSIXEL) {
             replace(&p, event.text.text);
         } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.windowID == id && event.button.button == SDL_BUTTON_LEFT) {
             SDL_FPoint click = {event.button.x, event.button.y};
             for (int i = 0; i <= CONNECT; ++i) {
+                if ((i == XSIXEL && !form->xsixel_available) || (i == COMMAND && form->xsixel)) continue;
                 if (!SDL_PointInRectFloat(&click, &p.controls[i])) continue;
                 focus(&p, i);
+                if (i == XSIXEL) form->xsixel = !form->xsixel;
                 p.pressed = i == CONNECT;
                 break;
             }

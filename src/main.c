@@ -220,10 +220,14 @@ static int run_terminal(const launch_options *options, const char *font, char *m
             if (step < 0) result = session_error(message, "SSH: %s", st_ssh_error(dest.ssh));
             else if (live.failed) result = session_error(message, "Could not render or record the SSH stream.");
             else if (step == 0) {
-                if (config.command) {
+                if (config.command || config.xsixel) {
                     int exit_status = st_ssh_exit_status(dest.ssh);
-                    if (gui) {
-                        snprintf(message, 256, "Command finished with exit status %d.", exit_status);
+                    if (gui && config.xsixel && exit_status == 0) {
+                        snprintf(message, 256, "Xsixel session ended.");
+                        closed = true;
+                    } else if (gui) {
+                        snprintf(message, 256, "%s finished with exit status %d.",
+                                 config.xsixel ? "Xsixel" : "Command", exit_status);
                         SDL_SetWindowTitle(native, message);
                         st_ssh_destroy(dest.ssh);
                         dest.ssh = NULL;
@@ -238,7 +242,8 @@ static int run_terminal(const launch_options *options, const char *font, char *m
             } else if (gui && !connected && st_ssh_ready(dest.ssh)) {
                 connected = true;
                 char title[384];
-                snprintf(title, sizeof(title), "sixel-client | %s@%s", config.user, config.host);
+                snprintf(title, sizeof(title), "sixel-client | %s%s@%s",
+                         config.xsixel ? "Xsixel | " : "", config.user, config.host);
                 SDL_SetWindowTitle(native, title);
             }
         } else if (input && !eof) {
@@ -277,6 +282,7 @@ static int connect_gui(const char *font)
 {
     st_connect_form form;
     st_connect_defaults(&form);
+    form.xsixel_available = st_ssh_xsixel_available() != 0;
     char message[256] = "";
     bool error = false;
     for (;;) {
@@ -285,7 +291,8 @@ static int connect_gui(const char *font)
         launch_options options = {.width = 800, .height = 600, .form = &form, .ssh = {
             .host = form.host, .user = form.user, .port = atoi(form.port),
             .identity = form.identity_path, .known_hosts = form.known_hosts_path,
-            .command = form.command[0] ? form.command : NULL
+            .command = !form.xsixel && form.command[0] ? form.command : NULL,
+            .xsixel = form.xsixel
         }};
         message[0] = 0;
         error = run_terminal(&options, font, message) != 0;
@@ -330,18 +337,27 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--record-host") && i + 1 < argc) options.record = argv[++i];
         else if (!strcmp(argv[i], "--session-report") && i + 1 < argc) options.report = argv[++i];
         else if (!strcmp(argv[i], "--command") && i + 1 < argc) options.ssh.command = argv[++i];
+        else if (!strcmp(argv[i], "--xsixel")) options.ssh.xsixel = 1;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d", &options.width, &options.height) != 2) return 2;
         } else if (argv[i][0] != '-' && !remote) remote = argv[i];
         else {
-            fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress] [--command STRING]]\n"
+            fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress] [--command STRING | --xsixel]]\n"
                   "Common: [--size 800x600] [--font FILE]\n", stderr);
             return 2;
         }
     }
     if (!gui && ((!options.replay && !remote) || (options.replay && remote) ||
-        (!remote && (options.record || options.report || options.ssh.command)) ||
+        (!remote && (options.record || options.report || options.ssh.command || options.ssh.xsixel)) ||
         options.width < 64 || options.height < 64 || options.width > 8192 || options.height > 8192)) return 2;
+    if (options.ssh.xsixel && options.ssh.command) {
+        fputs("--xsixel and --command cannot be combined.\n", stderr);
+        return 2;
+    }
+    if (options.ssh.xsixel && !st_ssh_xsixel_available()) {
+        fputs("This build has no embedded Xsixel. Configure SIXEL_XSIXEL_BINARY to enable it.\n", stderr);
+        return 2;
+    }
     if (remote) {
         if (strlen(remote) >= sizeof(target) || !options.ssh.identity || !options.ssh.known_hosts) return 2;
         strcpy(target, remote);
