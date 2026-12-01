@@ -132,8 +132,13 @@ if ($Fixture) {
 
 if (-not $Receipt) { throw 'A receipt path is required for the release installer' }
 $metadata = (Get-Item -LiteralPath $Installer).VersionInfo
-if ($metadata.ProductVersion -cne $Version -or $metadata.CompanyName -cne $product.publisher -or
-    $metadata.ProductName -cne $product.name) { throw 'Unexpected Windows Setup version metadata' }
+$fixedVersion = '{0}.{1}.{2}' -f $metadata.ProductMajorPart, $metadata.ProductMinorPart, $metadata.ProductBuildPart
+if ($fixedVersion -cne $Version -or $metadata.ProductPrivatePart -ne 0 -or
+    $metadata.CompanyName -cne $product.publisher -or $metadata.ProductName -cne $product.name) {
+    $metadata | Format-List CompanyName, ProductName, FileVersion, ProductVersion, ProductMajorPart,
+        ProductMinorPart, ProductBuildPart, ProductPrivatePart | Out-Host
+    throw "Unexpected Windows Setup version metadata for $Version"
+}
 $signature = (Get-AuthenticodeSignature -FilePath $Installer).Status.ToString()
 if ($signature -ne 'NotSigned') { throw "Unexpected Setup signature state: $signature" }
 
