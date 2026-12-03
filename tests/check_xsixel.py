@@ -16,7 +16,7 @@ import time
 from unittest.mock import patch
 
 from Xlib import X, display, ext
-from Xlib.error import ConnectionClosedError, DisplayConnectionError
+from Xlib.error import BadWindow, ConnectionClosedError, DisplayConnectionError
 from Xlib.ext import xtest
 
 from check_connect import close, fill, named_window, painted_form, press, stop
@@ -31,11 +31,12 @@ def listening(port):
         return False
 
 
-def server_config(root, port, remote_home):
+def server_config(root, port, remote_home, privileged):
     wrapper = root / 'remote.sh'
     tools = root / 'bin'
     tools.mkdir()
     search_path = os.environ.get('SIXEL_TEST_XSIXEL_PATH', os.defpath)
+    assert shutil.which('xmessage', path=search_path), 'xmessage is required for the Xsixel integration test'
     sdk = os.getenv('SIXEL_TEST_XSIXEL_WMAKER_SDK')
     preferences = root / 'preferences'
     if sdk:
@@ -78,7 +79,8 @@ def server_config(root, port, remote_home):
         'Port': port, 'ListenAddress': '127.0.0.1', 'HostKey': root / 'host',
         'PidFile': root / 'pid', 'AuthorizedKeysFile': root / 'identity.pub',
         'StrictModes': 'no', 'PasswordAuthentication': 'no', 'KbdInteractiveAuthentication': 'no',
-        'UsePAM': 'no', 'ForceCommand': f'/bin/sh {shlex.quote(str(wrapper))}'
+        'UsePAM': 'yes' if privileged else 'no', 'PermitRootLogin': 'no',
+        'AllowUsers': getpass.getuser(), 'ForceCommand': f'/bin/sh {shlex.quote(str(wrapper))}'
     }
     for option, variable in [('SshdSessionPath', 'SIXEL_TEST_SSHD_SESSION'),
                              ('SshdAuthPath', 'SIXEL_TEST_SSHD_AUTH')]:
@@ -108,7 +110,8 @@ def main():
         install_dir = remote_home / '.local/lib/sixel-client'
         installed = install_dir / 'Xsixel'
         expected = payload.read_bytes()
-        config = server_config(root, port, remote_home)
+        privileged = os.getenv('SIXEL_TEST_SSHD_SUDO') == '1'
+        config = server_config(root, port, remote_home, privileged)
         known = root / 'known_hosts'
         record = evidence / 'host.bin'
         replies = evidence / 'terminal.bin'
@@ -125,9 +128,12 @@ def main():
                    '--xsixel-log', diagnostics]
         sshd = xvfb = app = gui = local = remote = None
         try:
+            daemon = [os.environ.get('SIXEL_TEST_SSHD', '/usr/sbin/sshd'), '-D', '-e', '-f', config]
+            if privileged:
+                # The packaged daemon requires privileges to assign the PTY to the test account.
+                daemon = ['sudo', '-n', '--', *daemon]
             with (evidence / 'sshd.log').open('wb') as log:
-                sshd = subprocess.Popen([os.environ.get('SIXEL_TEST_SSHD', '/usr/sbin/sshd'),
-                                         '-D', '-e', '-f', config], stdout=log, stderr=log)
+                sshd = subprocess.Popen(daemon, stdout=log, stderr=log)
             wait(lambda: listening(port), sshd, 'OpenSSH listener', timeout=5)
 
             number = root / 'local-display'
@@ -207,15 +213,17 @@ def main():
 
             remote_root = remote.screen().root
 
-            def managed_xterm():
+            def managed_window(matches):
                 listing = remote_root.get_full_property(remote.intern_atom('_NET_CLIENT_LIST'), X.AnyPropertyType)
                 if listing:
                     for xid in listing.value:
-                        window = remote.create_resource_object('window', xid)
-                        if window.get_wm_class() == ('xterm', 'XTerm') and window.query_tree().parent.id != remote_root.id:
-                            return window
+                        candidate = remote.create_resource_object('window', xid)
+                        with suppress(BadWindow):
+                            if matches(candidate) and candidate.query_tree().parent.id != remote_root.id:
+                                return candidate
 
-            xterm = wait(managed_xterm, app, 'Window Maker managing the remote xterm')
+            xterm = wait(lambda: managed_window(lambda candidate: candidate.get_wm_class() == ('xterm', 'XTerm')),
+                         app, 'Window Maker managing the remote xterm')
             wait(lambda: b'wmaker stderr fixture' in diagnostics.read_bytes(), app, 'Window Maker stderr')
             def rendered_stream():
                 data = record.read_bytes().partition(b'\x1b[?1003h')[2]
@@ -240,10 +248,44 @@ def main():
                 return abs(pointer.root_x - target.x) <= 1 and abs(pointer.root_y - target.y) <= 1
 
             wait(pointer_inside_xterm, app, 'mouse position through SIXEL terminal', timeout=4)
-            for key in ('e', 'x', 'i', 't', 'Return'):
-                press(local, key)
-                local.sync()
-                time.sleep(.02)
+
+            def send_keys(keys):
+                for key in keys:
+                    press(local, key)
+                    local.sync()
+                    time.sleep(.02)
+
+            # Start a new X11 client from the remote xterm through the SDL keyboard path.
+            confirmation = 'XsixelProbe'
+            probe_command = f'xmessage -center -timeout 10 -bg green -title {confirmation} Xsixel-ready'
+            before = native_rgb(window, geometry.width, geometry.height, local)
+            send_keys([*probe_command, 'Return'])
+            find_probe = lambda: managed_window(lambda candidate: candidate.get_wm_name() == confirmation)
+            probe = wait(find_probe, app, 'remote X11 confirmation window')
+            probe_geometry = probe.get_geometry()
+            origin = remote_root.translate_coords(probe, 0, 0)
+
+            def confirmation_pixels():
+                # The exact X client rectangle must show new green pixels on the outer SDL window.
+                pixels = native_rgb(window, geometry.width, geometry.height, local)
+                green = b'\x00\xff\x00' * 8
+                left, right = max(0, origin.x), min(geometry.width, origin.x + probe_geometry.width)
+                for y in range(max(0, origin.y), min(geometry.height, origin.y + probe_geometry.height)):
+                    start, end = (y * geometry.width + left) * 3, (y * geometry.width + right) * 3
+                    match = pixels[start:end].find(green)
+                    if match >= 0 and match % 3 == 0 and before[start + match:start + match + len(green)] != green:
+                        return pixels
+
+            proof = wait(confirmation_pixels, app, 'Xsixel-ready pixels rendered by sixel-client')
+            png(evidence / 'xsixel-confirmation.png', geometry.width, geometry.height, proof)
+            print('Xsixel confirmation: remote xmessage ran on the new DISPLAY and painted in the SIXEL window',
+                  flush=True)
+            wait(lambda: not find_probe(), app, 'xmessage exit', timeout=12)
+            xtest.fake_input(local, X.MotionNotify, x=position.x, y=position.y)
+            xtest.fake_input(local, X.ButtonPress, detail=1)
+            xtest.fake_input(local, X.ButtonRelease, detail=1)
+            local.sync()
+            send_keys(('e', 'x', 'i', 't', 'Return'))
             assert app.wait(timeout=10) == 0, (evidence / 'client.log').read_text()
             assert b'exit\r' in replies.read_bytes()
             assert b'wmaker stderr fixture' not in record.read_bytes()

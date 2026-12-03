@@ -126,6 +126,13 @@ the application's data directory. On Linux this is normally
 With the remote dependencies installed locally, configure both
 `SIXEL_SSH_TESTS=ON` and `SIXEL_DESKTOP_TESTS=ON` to enable the loopback Xsixel
 integration test. Run it with `ctest --test-dir build -R '^ssh-xsixel$' --output-on-failure`.
+Set `SIXEL_TEST_SSHD_SUDO=1` when using a packaged OpenSSH daemon that needs
+privileges to allocate a PTY. The daemon uses only the test's loopback port,
+temporary keys and private home directory.
+The test needs `xmessage` from the host's X11 utilities. It types a command into
+the remote xterm and verifies that the new X11 window paints its confirmation
+in the local SDL window. Linux CI runs this check on x86_64 and saves
+`xsixel-confirmation.png` in the `xsixel-ssh-evidence` artifact.
 
 ### Building Xsixel
 
