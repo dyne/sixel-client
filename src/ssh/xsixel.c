@@ -1,36 +1,24 @@
 /* SPDX-License-Identifier: MIT */
 #include "xsixel.h"
 #include "incbin.h"
-#include "xsixel-script.h"
+#include "xsixel-prepare.h"
+#include "xsixel-start.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zstd.h>
 
-INCBIN(XsixelZstd, "xsixel-payload.zst");
+#include "xsixel-payloads.h"
 
 #define DIRECTORY_PREFIX "/tmp/sixel-client."
 #define DIRECTORY_TEMPLATE DIRECTORY_PREFIX "XXXXXXXXXX"
 #define UPLOAD_SUFFIX "/upload/Xsixel"
 
-/* Use a shell-safe SCP path into staging under the remote home directory.
- * The auxiliary channel owns staging and session files until disconnect. */
-static const char prepare_command[] =
-    "if [ \"$(uname -s):$(uname -m)\" != Linux:x86_64 ]; then printf 'platform\\n'; exit 1; fi; "
-    "for tool in scp xauth xterm xkbcomp mkdir mktemp ln mv od tr cat rm sleep; do "
-    "command -v \"$tool\" >/dev/null || { printf 'missing:%s\\n' \"$tool\"; exit 1; }; done; "
-    "umask 077; install_dir=\"${HOME:?}/.local/lib/xsixel\"; mkdir -p -- \"$install_dir\" || exit 1; "
-    "dir=$(mktemp -d " DIRECTORY_TEMPLATE ") || exit 1; upload=; "
-    "trap 'rm -rf -- \"$dir\" ${upload:+\"$upload\"} || exit 1' EXIT; trap 'exit 1' HUP INT TERM; "
-    "upload=$(mktemp -d \"$install_dir/.upload.XXXXXXXXXX\") || exit 1; "
-    "ln -s -- \"$upload\" \"$dir/upload\" || exit 1; "
-    "printf '%s\\n' \"$dir\"; cat >/dev/null";
-
 enum phase {
-    PREPARE_OPEN, PREPARE_EXEC, PREPARE_READ,
+    PREPARE_OPEN, PREPARE_EXEC, PREPARE_ARCH, PREPARE_INSTALL, PREPARE_READ,
     SCP_OPEN, SCP_WRITE, SCP_END, SCP_ACK, SCP_EOF, SCP_WAIT_EOF, SCP_CLOSE, SCP_FREE,
-    READY, RELEASE_WAIT_EOF, RELEASE_WAIT_CLOSE, RELEASED
+    READY, RELEASE_EOF, RELEASE_DRAIN, RELEASE_WAIT_CLOSE, RELEASED
 };
 
 struct st_xsixel {
@@ -39,9 +27,9 @@ struct st_xsixel {
     unsigned char *payload;
     size_t size, offset, pending;
     char reply[64];
-    size_t received;
+    size_t received, control_sent;
     char path[sizeof(DIRECTORY_TEMPLATE UPLOAD_SUFFIX)];
-    char command[sizeof(launch_script) + sizeof(DIRECTORY_TEMPLATE)];
+    char command[sizeof(start_script) + sizeof(DIRECTORY_TEMPLATE)];
     char error[128];
 };
 
@@ -66,26 +54,25 @@ static int fail(st_xsixel *x, const char *message)
     return -1;
 }
 
-static int decompress(st_xsixel *x)
+static int decompress(st_xsixel *x, const unsigned char *data, size_t compressed_size)
 {
-    unsigned long long size = ZSTD_getFrameContentSize(gXsixelZstdData, gXsixelZstdSize);
+    unsigned long long size = ZSTD_getFrameContentSize(data, compressed_size);
     if (size < 64 || size > 64u * 1024u * 1024u)
         return fail(x, "Invalid embedded Xsixel payload size");
     x->size = (size_t)size;
     x->payload = malloc(x->size);
     if (!x->payload) return fail(x, "Could not allocate the Xsixel payload");
-    if (ZSTD_decompress(x->payload, x->size, gXsixelZstdData, gXsixelZstdSize) != x->size)
+    if (ZSTD_decompress(x->payload, x->size, data, compressed_size) != x->size)
         return fail(x, "Could not decompress the embedded Xsixel payload");
     return 0;
 }
 
-static int read_directory(st_xsixel *x)
+static int read_reply(st_xsixel *x)
 {
-    static const char suffix_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     ssize_t n = libssh2_channel_read(x->lease, x->reply + x->received,
                                      sizeof(x->reply) - x->received - 1);
     if (n == LIBSSH2_ERROR_EAGAIN) return 1;
-    if (n <= 0) return fail(x, "Could not prepare ~/.local/lib/xsixel on the SSH host");
+    if (n <= 0) return fail(x, "The SSH host closed the Xsixel setup channel");
     x->received += (size_t)n;
     char *end = memchr(x->reply, '\n', x->received);
     if (!end && x->received < sizeof(x->reply) - 1) return 1;
@@ -93,8 +80,30 @@ static int read_directory(st_xsixel *x)
         memchr(x->reply, '\0', x->received))
         return fail(x, "Invalid reply from Xsixel setup on the SSH host");
     *end = '\0';
+    x->received = 0;
+    return 0;
+}
+
+static int select_payload(st_xsixel *x)
+{
     if (!strcmp(x->reply, "platform"))
-        return fail(x, "The embedded Xsixel requires a Linux x86_64 SSH host");
+        return fail(x, "Xsixel requires a supported Linux SSH host");
+    if (strspn(x->reply, "abcdefghijklmnopqrstuvwxyz0123456789_") != strlen(x->reply))
+        return fail(x, "Invalid architecture reply from the SSH host");
+    for (size_t i = 0; i < sizeof(payloads) / sizeof(payloads[0]); ++i) {
+        if (!strcmp(x->reply, payloads[i].arch))
+            return decompress(x, payloads[i].data, *payloads[i].size);
+    }
+    snprintf(x->error, sizeof(x->error), "No embedded Xsixel for SSH host architecture %.32s",
+             x->reply);
+    return -1;
+}
+
+static int read_directory(st_xsixel *x)
+{
+    static const char suffix_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    int rc = read_reply(x);
+    if (rc) return rc;
     if (!strncmp(x->reply, "missing:", 8)) {
         const char *tool = x->reply + 8;
         if (*tool && strspn(tool, suffix_chars) == strlen(tool)) {
@@ -104,20 +113,33 @@ static int read_directory(st_xsixel *x)
     }
     /* libssh2 builds a shell command for SCP, so only accept our exact template. */
     const size_t prefix = sizeof(DIRECTORY_PREFIX) - 1;
-    if ((size_t)(end - x->reply) != sizeof(DIRECTORY_TEMPLATE) - 1 ||
+    if (strlen(x->reply) != sizeof(DIRECTORY_TEMPLATE) - 1 ||
         memcmp(x->reply, DIRECTORY_PREFIX, prefix) ||
         strspn(x->reply + prefix, suffix_chars) != sizeof(DIRECTORY_TEMPLATE) - 1 - prefix)
         return fail(x, "Invalid upload directory from Xsixel setup on the SSH host");
     const size_t directory_length = sizeof(DIRECTORY_TEMPLATE) - 1;
     memcpy(x->path, x->reply, directory_length);
     memcpy(x->path + directory_length, UPLOAD_SUFFIX, sizeof(UPLOAD_SUFFIX));
-    memcpy(x->command, launch_script, sizeof(launch_script) - 1);
-    memcpy(x->command + sizeof(launch_script) - 1, x->reply, directory_length + 1);
+    memcpy(x->command, start_script, sizeof(start_script) - 1);
+    memcpy(x->command + sizeof(start_script) - 1, x->reply, directory_length + 1);
+    return 0;
+}
+
+/* Keep the same pointer and length when libssh2 asks us to retry. */
+static int send_control(st_xsixel *x, const char *message, size_t size)
+{
+    ssize_t n = libssh2_channel_write(x->lease, message + x->control_sent, size - x->control_sent);
+    if (n == LIBSSH2_ERROR_EAGAIN || n == 0) return 1;
+    if (n < 0) return fail(x, "Could not write to the Xsixel setup channel");
+    x->control_sent += (size_t)n;
+    if (x->control_sent != size) return 1;
+    x->control_sent = 0;
     return 0;
 }
 
 int st_xsixel_step(st_xsixel *x, LIBSSH2_SESSION *session)
 {
+    static const char install[] = "install\n";
     static const char end_of_file = '\0';
     int rc = 0;
     switch (x->phase) {
@@ -126,12 +148,20 @@ int st_xsixel_step(st_xsixel *x, LIBSSH2_SESSION *session)
         rc = x->lease ? 0 : libssh2_session_last_errno(session);
         break;
     case PREPARE_EXEC:
-        rc = libssh2_channel_exec(x->lease, prepare_command);
+        rc = libssh2_channel_exec(x->lease, prepare_script);
+        break;
+    case PREPARE_ARCH:
+        rc = read_reply(x);
+        if (rc) return rc;
+        if (select_payload(x)) return -1;
+        break;
+    case PREPARE_INSTALL:
+        rc = send_control(x, install, sizeof(install) - 1);
+        if (rc) return rc;
         break;
     case PREPARE_READ:
         rc = read_directory(x);
         if (rc) return rc;
-        if (decompress(x)) return -1;
         break;
     case SCP_OPEN:
         x->upload = libssh2_scp_send64(session, x->path, 0700, (libssh2_int64_t)x->size, 0, 0);
@@ -184,7 +214,8 @@ int st_xsixel_step(st_xsixel *x, LIBSSH2_SESSION *session)
         }
         break;
     case READY:
-    case RELEASE_WAIT_EOF:
+    case RELEASE_EOF:
+    case RELEASE_DRAIN:
     case RELEASE_WAIT_CLOSE:
     case RELEASED:
         return 0;
@@ -201,14 +232,34 @@ int st_xsixel_step(st_xsixel *x, LIBSSH2_SESSION *session)
     return 1;
 }
 
-int st_xsixel_release(st_xsixel *x)
+/* Return 0 only after reading all buffered log bytes and reaching EOF. */
+int st_xsixel_read_log(st_xsixel *x, st_xsixel_log receive, void *user)
 {
+    for (int i = 0; i < 4; ++i) {
+        char bytes[4096];
+        ssize_t n = libssh2_channel_read(x->lease, bytes, sizeof(bytes));
+        if (n < 0 && n != LIBSSH2_ERROR_EAGAIN)
+            return fail(x, "Could not read the Xsixel log stream");
+        if (n <= 0) return libssh2_channel_eof(x->lease) ? 0 : 1;
+        if (receive) receive(user, bytes, (size_t)n);
+    }
+    return 1;
+}
+
+int st_xsixel_release(st_xsixel *x, st_xsixel_log receive, void *user)
+{
+    static const char done[] = "done\n";
     if (x->phase == RELEASED) return 0;
+
     int rc;
     if (x->phase == READY) {
+        rc = send_control(x, done, sizeof(done) - 1);
+        if (rc) return rc;
+    } else if (x->phase == RELEASE_EOF) {
         rc = libssh2_channel_send_eof(x->lease);
-    } else if (x->phase == RELEASE_WAIT_EOF) {
-        rc = libssh2_channel_wait_eof(x->lease);
+    } else if (x->phase == RELEASE_DRAIN) {
+        rc = st_xsixel_read_log(x, receive, user);
+        if (rc) return rc;
     } else {
         rc = libssh2_channel_wait_closed(x->lease);
     }

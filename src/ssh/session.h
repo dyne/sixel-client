@@ -11,6 +11,8 @@ typedef struct {
     st_ssh_size size;
     const char *command; /* NULL opens a shell, otherwise send an SSH exec request. */
     int xsixel; /* Start the bundled X11 server instead of running command or a shell. */
+    void (*diagnostics)(void *, const void *, size_t);
+    void *diagnostics_user;
 } st_ssh_config;
 int st_ssh_xsixel_available(void);
 /* Creation resolves DNS synchronously and may run on a worker. After handoff,
@@ -18,7 +20,7 @@ int st_ssh_xsixel_available(void);
  * strings must live until destruction. No credentials or host files are modified. */
 st_ssh *st_ssh_create(const st_ssh_config *config);
 void st_ssh_destroy(st_ssh *session);
-/* Step consumes at most 16 KiB. Returns 1 while active, 0 at EOF, -1 on error. */
+/* Step consumes at most 16 KiB per stream. Returns 1 while active, 0 at EOF, -1 on error. */
 int st_ssh_step(st_ssh *session, void (*receive)(void *, const void *, size_t), void *user);
 void st_ssh_output(void *session, const void *bytes, size_t length);
 void st_ssh_resize(st_ssh *session, st_ssh_size size);

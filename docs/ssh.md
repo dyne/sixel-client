@@ -75,44 +75,53 @@ delivery, see [Linux desktop over SSH](linux-workflow.md).
 
 ## Embedded Xsixel
 
-Configure the client with a built Linux x86_64 Xsixel executable. Install the
+Configure the client with one or more Linux Xsixel executables. Install the
 `zstd` command and a Zstd development package with the static CMake target.
 You can build the payload with the [Xsixel target](#building-xsixel) below.
 On Windows, enable the optional vcpkg manifest feature with
 `-DVCPKG_MANIFEST_FEATURES=xsixel` and make the `zstd` command available on PATH.
 
 ```sh
-cmake -S . -B build -DSIXEL_XSIXEL_BINARY=/path/to/xserver/build-xsixel/hw/xsixel/Xsixel
+cmake -S . -B build \
+  '-DSIXEL_XSIXEL_BINARIES=/path/to/x86_64/Xsixel;/path/to/aarch64/Xsixel'
 cmake --build build --config Release
 ```
 
-The build compresses the executable and embeds the resulting Zstd frame with
-[incbin](https://github.com/graphitemaster/incbin). No separate runtime payload
-file is needed. The payload must be built for the SSH host, regardless of the
-client's platform. Omitting `SIXEL_XSIXEL_BINARY` builds the ordinary client.
+The build reads the ELF headers and embeds one Zstd-compressed executable per
+architecture with [incbin](https://github.com/graphitemaster/incbin). Supported
+payload architectures are x86_64, AArch64, ARM hard-float and RISC-V 64-bit.
+The authenticated SSH host reports its architecture before the client selects
+a payload. `SIXEL_XSIXEL_BINARY` is also available for a single executable.
 
 Select **Start an Xsixel X11 session** in the connection form or run:
 
 ```sh
 ./build/sixel-client user@host --identity "$HOME/.ssh/id_ed25519" \
-  --known-hosts "$HOME/.ssh/known_hosts" --xsixel
+  --known-hosts "$HOME/.ssh/known_hosts" --xsixel --xsixel-log xsixel.log
 ```
 
 The client verifies the host, authenticates, decompresses Xsixel locally and
-uploads it via SCP. It creates `~/.local/lib/xsixel/` as needed, stages the
-upload there and atomically installs it as `~/.local/lib/xsixel/Xsixel`.
+uploads it via SCP. It creates `~/.local/lib/sixel-client/` as needed, stages the
+upload there and atomically installs it as `~/.local/lib/sixel-client/Xsixel`
+with mode `0700`.
 The SSH host needs a home directory that allows executable files, legacy
-SCP support, at least two SSH session channels, `xauth`, `xterm`, `xkbcomp`,
+SCP support, at least two SSH session channels, `xauth`, `wmaker`, `xterm`, `xkbcomp`,
 XKB data and X11 fonts including `fixed`. A dynamically linked Xsixel also
 needs its shared libraries on the host. See [the Xsixel build and runtime dependencies](https://github.com/jaromil/xlibre/blob/97e112799/hw/xsixel/README.md).
 
 Xsixel chooses a free local display, uses a private Xauthority cookie and
-renders directly into the SSH PTY. The remote xterm opens on that display.
-From its shell you can start additional X11 applications using the inherited
-`DISPLAY` and `XAUTHORITY`. Exit the initial xterm to end the session. The
-installed binary persists between sessions. The authority file and upload
-staging are removed on exit or disconnect. Choose the SIXEL window size
-before connecting.
+renders directly into the SSH PTY. Once the display is ready, the launcher
+starts Window Maker and the initial xterm as separate processes. Programs
+started from xterm inherit `DISPLAY` and `XAUTHORITY`. Exiting xterm or
+Window Maker ends the session. The installed binary persists between
+sessions. The authority file and upload staging are removed on exit or
+disconnect. Choose the SIXEL window size before connecting.
+
+Xsixel and Window Maker send stderr through a separate SSH channel. CLI
+sessions write it to local stderr by default, or append it to the path
+passed via `--xsixel-log`. The connection form appends to `xsixel.log` in
+the application's data directory. On Linux this is normally
+`${XDG_DATA_HOME:-$HOME/.local/share}/dyne/sixel-client/`.
 
 With the remote dependencies installed locally, configure both
 `SIXEL_SSH_TESTS=ON` and `SIXEL_DESKTOP_TESTS=ON` to enable the loopback Xsixel
@@ -131,10 +140,10 @@ cmake -S . -B build-xsixel -G Ninja -DCMAKE_C_COMPILER=cc \
 cmake --build build-xsixel --target xsixel
 ```
 
-The binary is `build-xsixel/xsixel/Xsixel`. Point `SIXEL_XSIXEL_BINARY` at this
-file when configuring a client build that embeds it. The server is statically
-linked. Hosts still need an XKB compiler, keyboard data, and terminal and font
-data for the installed applications.
+The binary is `build-xsixel/xsixel/Xsixel`. Use a separate build directory
+and dyne/musl compiler for each architecture you want to embed. The server
+is statically linked. Hosts still need an XKB compiler, keyboard data, and
+terminal and font data for the installed applications.
 
 The build takes its XLibre headers and server core from the checksum-pinned
 stable release in [xsixel-sources.txt](../tools/xsixel-sources.txt). When updating

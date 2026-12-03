@@ -4,19 +4,24 @@ set -eu
 dir=$1
 server=
 terminal=
+manager=
 cleanup() {
     if [ -n "$terminal" ]; then kill "$terminal" 2>/dev/null || :; fi
+    if [ -n "$manager" ]; then kill "$manager" 2>/dev/null || :; fi
     if [ -n "$server" ]; then kill "$server" 2>/dev/null || :; fi
     if [ -n "$terminal" ]; then wait "$terminal" 2>/dev/null || :; fi
+    if [ -n "$manager" ]; then wait "$manager" 2>/dev/null || :; fi
     if [ -n "$server" ]; then wait "$server" 2>/dev/null || :; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 umask 077
+exec 2>"$dir/stderr"
+: >"$dir/log-started"
 # Keep this session's inode even if another connection updates the installed copy.
 ln -- "$dir/upload/Xsixel" "$dir/upload/session-Xsixel"
-mv -fT -- "$dir/upload/Xsixel" "${HOME:?}/.local/lib/xsixel/Xsixel"
+mv -fT -- "$dir/upload/Xsixel" "${HOME:?}/.local/lib/sixel-client/Xsixel"
 
 export XAUTHORITY="$dir/authority"
 : >"$XAUTHORITY"
@@ -47,7 +52,20 @@ export DISPLAY=":$display"
 # Some X11 clients require an authority entry for the exact display.
 printf 'add %s . %s\n' "$DISPLAY" "$cookie" | xauth -q -f "$XAUTHORITY"
 unset cookie
-xterm -fn fixed &
+wmaker --dont-restore --no-autolaunch --static >/dev/null &
+manager=$!
+xterm -fn fixed >/dev/null &
 terminal=$!
-wait "$terminal"
-terminal=
+while kill -0 "$server" 2>/dev/null && kill -0 "$manager" 2>/dev/null && kill -0 "$terminal" 2>/dev/null; do
+    sleep 0.1
+done
+if ! kill -0 "$server" 2>/dev/null; then
+    wait "$server"
+    server=
+elif ! kill -0 "$manager" 2>/dev/null; then
+    wait "$manager"
+    manager=
+else
+    wait "$terminal"
+    terminal=
+fi
