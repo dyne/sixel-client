@@ -2,6 +2,23 @@ cmake_minimum_required(VERSION 3.20)
 set(SIXEL_BUILD_VERSION "0.1.0" CACHE STRING "Release version without its v prefix")
 project(sixel-client VERSION "${SIXEL_BUILD_VERSION}" LANGUAGES C)
 option(SIXEL_STATIC_LINUX "Link the Linux client against static SDK libraries" OFF)
+
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+  set(SIXEL_XSIXEL_CC "" CACHE FILEPATH "C compiler from the dyne/musl SDK for the Xsixel target")
+  set(xsixel_compiler "${SIXEL_XSIXEL_CC}")
+  if(NOT xsixel_compiler AND SIXEL_STATIC_LINUX)
+    set(xsixel_compiler "${CMAKE_C_COMPILER}")
+  endif()
+  set(xsixel_output "${CMAKE_CURRENT_BINARY_DIR}/xsixel/Xsixel")
+  add_custom_command(OUTPUT "${xsixel_output}"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-xsixel.sh" "${xsixel_compiler}" "${xsixel_output}"
+    DEPENDS tools/build-xsixel.sh tools/static-sources.txt tools/xsixel-sources.txt
+      src/xsixel/InitInput.c src/xsixel/InitOutput.c src/xsixel/present.c
+      src/xsixel/sixel.c src/xsixel/xsixel.h src/xsixel/meson.build src/xsixel/man/Xsixel.man
+    USES_TERMINAL VERBATIM)
+  add_custom_target(xsixel DEPENDS "${xsixel_output}")
+endif()
+
 if(SIXEL_STATIC_LINUX)
   enable_language(CXX) # SDL3_ttf links the SDK's HarfBuzz.
   add_link_options(-static)

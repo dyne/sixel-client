@@ -77,6 +77,7 @@ delivery, see [Linux desktop over SSH](linux-workflow.md).
 
 Configure the client with a built Linux x86_64 Xsixel executable. Install the
 `zstd` command and a Zstd development package with the static CMake target.
+You can build the payload with the [Xsixel target](#building-xsixel) below.
 On Windows, enable the optional vcpkg manifest feature with
 `-DVCPKG_MANIFEST_FEATURES=xsixel` and make the `zstd` command available on PATH.
 
@@ -116,6 +117,29 @@ before connecting.
 With the remote dependencies installed locally, configure both
 `SIXEL_SSH_TESTS=ON` and `SIXEL_DESKTOP_TESTS=ON` to enable the loopback Xsixel
 integration test. Run it with `ctest --test-dir build -R '^ssh-xsixel$' --output-on-failure`.
+
+### Building Xsixel
+
+On a Linux build host, install CMake, Ninja, Meson, Make, pkg-config, Python 3,
+curl, tar and binutils. Use the same dyne/musl SDK as the static client build.
+Pass the SDK's C compiler path, or pass the `CC` output from `dyne/musl-action`.
+
+```sh
+cmake -S . -B build-xsixel -G Ninja -DCMAKE_C_COMPILER=cc \
+  -DSIXEL_DESKTOP=OFF -DBUILD_TESTING=OFF \
+  -DSIXEL_XSIXEL_CC=/path/to/dyne/gcc-musl/bin/x86_64-linux-musl-gcc
+cmake --build build-xsixel --target xsixel
+```
+
+The binary is `build-xsixel/xsixel/Xsixel`. Point `SIXEL_XSIXEL_BINARY` at this
+file when configuring a client build that embeds it. The server is statically
+linked. Hosts still need an XKB compiler, keyboard data, and terminal and font
+data for the installed applications.
+
+The build takes its XLibre headers and server core from the checksum-pinned
+stable release in [xsixel-sources.txt](../tools/xsixel-sources.txt). When updating
+the pin, test the vendored backend against the new release's internal APIs.
+Set `SIXEL_STATIC_SOURCES` to share a download cache across builds.
 
 ## Controlled tests
 
