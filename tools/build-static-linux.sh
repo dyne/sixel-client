@@ -186,3 +186,29 @@ while read -r digest url name member destination; do
 done < "$source_root/tools/static-notices.txt"
 cp -- "$source_root/README.md" "$source_root/docs/linux-delivery.md" "$stage/"
 tar -czf "$output/sixel-client-linux-$arch.tar.gz" -C "$work" sixel-client
+
+if [[ $arch == x86_64 && ${SIXEL_TEST_XSIXEL:-0} == 1 ]]; then
+    xsixel_binary="$work/xsixel/Xsixel"
+    bash "$source_root/tools/build-xsixel.sh" "$CC" "$xsixel_binary"
+
+    zstd_name=zstd-1.5.7
+    zstd_archive="$download_dir/$zstd_name.tar.gz"
+    verify_download "$zstd_archive" 37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3 \
+        https://codeload.github.com/facebook/zstd/tar.gz/refs/tags/v1.5.7
+    if [[ ! -d $work/sources/$zstd_name ]]; then
+        tar -xf "$zstd_archive" -C "$work/sources"
+    fi
+    zstd_prefix="$work/xsixel-zstd"
+    cmake -S "$work/sources/$zstd_name/build/cmake" -B "$work/xsixel-zstd-build" "${cmake_sdk[@]}" \
+        "-DCMAKE_INSTALL_PREFIX=$zstd_prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+        -DZSTD_BUILD_SHARED=OFF -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_TESTS=OFF \
+        -DZSTD_MULTITHREAD_SUPPORT=OFF
+    cmake --build "$work/xsixel-zstd-build" --target install --parallel "$jobs"
+
+    cmake -S "$source_root" -B "$work/xsixel-client" "${cmake_sdk[@]}" \
+        -DSIXEL_STATIC_LINUX=ON "-DSIXEL_BUILD_VERSION=$version" \
+        -DBUILD_TESTING=ON -DSIXEL_DESKTOP_TESTS=ON -DSIXEL_SSH_TESTS=ON \
+        "-DSIXEL_XSIXEL_BINARIES=$xsixel_binary" "-Dzstd_DIR=$zstd_prefix/lib/cmake/zstd"
+    cmake --build "$work/xsixel-client" --target sixel-client --parallel "$jobs"
+    ctest --test-dir "$work/xsixel-client" --no-tests=error -R '^ssh-xsixel$' --verbose
+fi
