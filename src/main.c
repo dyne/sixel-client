@@ -13,7 +13,7 @@
 #endif
 
 typedef struct {
-    const char *replay, *replies, *record, *report;
+    const char *replay, *replies, *record, *report, *xsixel_log;
     int width, height;
     st_ssh_config ssh;
     const st_connect_form *form;
@@ -28,7 +28,8 @@ typedef struct {
 typedef struct {
     st_window *window;
     FILE *record;
-    bool failed;
+    FILE *log;
+    bool failed, log_failed;
 } live_input;
 
 enum { RESOLVING, RESOLVED, DISCARDED };
@@ -100,6 +101,13 @@ static void receive(void *user, const void *bytes, size_t length)
     if (st_window_feed(input->window, bytes, length)) input->failed = true;
 }
 
+static void receive_diagnostics(void *user, const void *bytes, size_t length)
+{
+    live_input *input = user;
+    if (fwrite(bytes, 1, length, input->log) != length || fflush(input->log))
+        input->log_failed = true;
+}
+
 static int session_error(char *message, const char *format, ...)
 {
     va_list args;
@@ -141,6 +149,22 @@ static int run_terminal(const launch_options *options, const char *font, char *m
     FILE *input = NULL;
     int result = 0;
     bool connected = false, eof = false;
+
+    if (config.xsixel) {
+        char *directory = gui ? SDL_GetPrefPath("dyne", "sixel-client") : NULL;
+        char *path = NULL;
+        if (directory) SDL_asprintf(&path, "%sxsixel.log", directory);
+        const char *log_path = gui ? path : options->xsixel_log;
+        live.log = log_path ? fopen(log_path, "ab") : gui ? NULL : stderr;
+        SDL_free(path);
+        SDL_free(directory);
+        if (!live.log) {
+            result = session_error(message, "Could not open the Xsixel diagnostic log.");
+            goto cleanup;
+        }
+        config.diagnostics = receive_diagnostics;
+        config.diagnostics_user = &live;
+    }
 
     if (!gui && config.host) {
         dest.ssh = st_ssh_create(&config);
@@ -218,6 +242,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
             st_ssh_resize(dest.ssh, (st_ssh_size){stats.rows, stats.columns, stats.width, stats.height});
             int step = st_ssh_step(dest.ssh, receive, &live);
             if (step < 0) result = session_error(message, "SSH: %s", st_ssh_error(dest.ssh));
+            else if (live.log_failed) result = session_error(message, "Could not write the Xsixel diagnostic log.");
             else if (live.failed) result = session_error(message, "Could not render or record the SSH stream.");
             else if (step == 0) {
                 if (config.command || config.xsixel) {
@@ -270,6 +295,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
     }
 cleanup:
     if (live.record && fclose(live.record)) result = 1;
+    if (live.log && live.log != stderr && fclose(live.log)) result = 1;
     st_ssh_destroy(dest.ssh);
     release_connection(attempt);
     st_window_destroy(window);
@@ -338,12 +364,14 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--session-report") && i + 1 < argc) options.report = argv[++i];
         else if (!strcmp(argv[i], "--command") && i + 1 < argc) options.ssh.command = argv[++i];
         else if (!strcmp(argv[i], "--xsixel")) options.ssh.xsixel = 1;
+        else if (!strcmp(argv[i], "--xsixel-log") && i + 1 < argc) options.xsixel_log = argv[++i];
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d", &options.width, &options.height) != 2) return 2;
         } else if (argv[i][0] != '-' && !remote) remote = argv[i];
         else {
             fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress] [--command STRING | --xsixel]]\n"
-                  "Common: [--size 800x600] [--font FILE]\n", stderr);
+                  "Common: [--size 800x600] [--font FILE]\n"
+                  "Xsixel: [--xsixel-log FILE]\n", stderr);
             return 2;
         }
     }
@@ -354,8 +382,12 @@ int main(int argc, char **argv)
         fputs("--xsixel and --command cannot be combined.\n", stderr);
         return 2;
     }
+    if (options.xsixel_log && !options.ssh.xsixel) {
+        fputs("--xsixel-log requires --xsixel.\n", stderr);
+        return 2;
+    }
     if (options.ssh.xsixel && !st_ssh_xsixel_available()) {
-        fputs("This build has no embedded Xsixel. Configure SIXEL_XSIXEL_BINARY to enable it.\n", stderr);
+        fputs("This build has no embedded Xsixel. Configure SIXEL_XSIXEL_BINARIES to enable it.\n", stderr);
         return 2;
     }
     if (remote) {

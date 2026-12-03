@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: MIT */
+@xsixel_incbins@
+static const struct {
+    const char *arch;
+    const unsigned char *data;
+    const unsigned int *size;
+} payloads[] = {
+@xsixel_entries@};

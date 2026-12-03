@@ -1,2 +1,2 @@
 /* SPDX-License-Identifier: MIT */
-static const char launch_script[] = "sh -c '@xsixel_launch@' sh ";
+static const char @script@_script[] = "sh -c '@xsixel_launch@' sh ";

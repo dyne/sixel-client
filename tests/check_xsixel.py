@@ -6,6 +6,7 @@ from contextlib import suppress
 from pathlib import Path
 import re
 import shlex
+import shutil
 import socket
 import stat
 import subprocess
@@ -32,11 +33,46 @@ def listening(port):
 
 def server_config(root, port, remote_home):
     wrapper = root / 'remote.sh'
+    tools = root / 'bin'
+    tools.mkdir()
+    search_path = os.environ.get('SIXEL_TEST_XSIXEL_PATH', os.defpath)
+    sdk = os.getenv('SIXEL_TEST_XSIXEL_WMAKER_SDK')
+    preferences = root / 'preferences'
+    if sdk:
+        sdk = Path(sdk).resolve()
+        wmaker = sdk / 'usr/libexec/WindowMaker/wmaker'
+        shutil.copytree(sdk / 'etc/GNUstep/Defaults', preferences / 'Defaults')
+        shutil.copytree(sdk / 'usr/share/WindowMaker', preferences / 'Library/WindowMaker', symlinks=True)
+        (preferences / 'Defaults/WMRootMenu').write_text('("Applications", ("Exit", EXIT))\n')
+    else:
+        wmaker = shutil.which('wmaker', path=search_path)
+    assert wmaker, 'Window Maker is required for the Xsixel integration test'
+    (tools / 'wmaker').write_text(
+        '#!/bin/sh\nprintf "wmaker stderr fixture\\n" >&2\n'
+        f'exec {shlex.quote(str(wmaker))} "$@"\n')
+    (tools / 'uname').write_text(
+        '#!/bin/sh\n'
+        f'if [ "$1" = -m ] && [ -f {shlex.quote(str(root / "machine"))} ]; then\n'
+        f'  exec cat {shlex.quote(str(root / "machine"))}\n'
+        'fi\nexec /usr/bin/uname "$@"\n')
+    for tool in tools.iterdir():
+        tool.chmod(0o700)
+
     wrapper.write_text(
         f'export HOME={shlex.quote(str(remote_home))}\n'
+        f'export WMAKER_USER_ROOT={shlex.quote(str(preferences))}\n'
         'printf "command: %s\\n" "$SSH_ORIGINAL_COMMAND" >> '
         + shlex.quote(str(root / 'commands.log'))
-        + '\nexec /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n'
+        + '\nif [ -n "${SSH_TTY:-}" ]; then\n'
+        + f'  [ ! -f {shlex.quote(str(root / "capture-upload"))} ] || exit 91\n'
+        + f'  [ ! -f {shlex.quote(str(root / "bad-term"))} ] || export TERM=sixel-test-absent\n'
+        + f'elif [ -f {shlex.quote(str(root / "capture-upload"))} ]; then\n'
+        + '  case "$SSH_ORIGINAL_COMMAND" in\n'
+        + '    scp\\ -t*) /bin/sh -c "$SSH_ORIGINAL_COMMAND" &&\n'
+        + '        cp "$HOME"/.local/lib/sixel-client/.upload.*/Xsixel '
+        + shlex.quote(str(root / 'uploaded'))
+        + '\n        exit $?;;\n'
+        + '  esac\nfi\nexec /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n'
     )
     options = {
         'Port': port, 'ListenAddress': '127.0.0.1', 'HostKey': root / 'host',
@@ -48,18 +84,17 @@ def server_config(root, port, remote_home):
                              ('SshdAuthPath', 'SIXEL_TEST_SSHD_AUTH')]:
         if os.environ.get(variable):
             options[option] = os.environ[variable]
-    for key in ('PATH', 'LD_LIBRARY_PATH'):
-        value = os.getenv('SIXEL_TEST_XSIXEL_' + key)
-        if value:
-            options.setdefault('SetEnv', '')
-            options['SetEnv'] += f' "{key}={value}"'
+    options['SetEnv'] = f'"PATH={tools}:{search_path}"'
+    if libraries := os.getenv('SIXEL_TEST_XSIXEL_LD_LIBRARY_PATH'):
+        options['SetEnv'] += f' "LD_LIBRARY_PATH={libraries}"'
     config = root / 'sshd_config'
     config.write_text(''.join(f'{key} {value}\n' for key, value in options.items()))
     return config
 
 
 def main():
-    client, payload, evidence = [Path(arg).resolve() for arg in sys.argv[1:]]
+    client, payload, evidence = [Path(arg).resolve() for arg in sys.argv[1:4]]
+    alternate = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
     evidence.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='xsixel-', dir=evidence) as temp:
         root = Path(temp)
@@ -70,13 +105,15 @@ def main():
             port = listener.getsockname()[1]
         remote_home = root / "remote user's home"
         remote_home.mkdir()
-        install_dir = remote_home / '.local/lib/xsixel'
+        install_dir = remote_home / '.local/lib/sixel-client'
         installed = install_dir / 'Xsixel'
         expected = payload.read_bytes()
         config = server_config(root, port, remote_home)
         known = root / 'known_hosts'
         record = evidence / 'host.bin'
         replies = evidence / 'terminal.bin'
+        diagnostics = evidence / 'remote-stderr.log'
+        diagnostics.unlink(missing_ok=True)
 
         def enroll(key):
             public = (root / f'{key}.pub').read_text().split()[:2]
@@ -84,7 +121,8 @@ def main():
 
         command = [client, f'{getpass.getuser()}@127.0.0.1', '--port', str(port),
                    '--identity', root / 'identity', '--known-hosts', known, '--xsixel',
-                   '--record-host', record, '--replies', replies, '--size', '840x624']
+                   '--record-host', record, '--replies', replies, '--size', '840x624',
+                   '--xsixel-log', diagnostics]
         sshd = xvfb = app = gui = local = remote = None
         try:
             with (evidence / 'sshd.log').open('wb') as log:
@@ -101,7 +139,8 @@ def main():
             local = display.Display(local_display)
             # python-xlib shares this dictionary unless copied. The servers use different opcodes.
             local.display.extension_major_opcodes = dict(local.display.extension_major_opcodes)
-            env = dict(os.environ, SDL_VIDEODRIVER='x11', DISPLAY=local_display)
+            env = dict(os.environ, SDL_VIDEODRIVER='x11', DISPLAY=local_display,
+                       XDG_DATA_HOME=str(root / 'client-data'))
 
             enroll('other-host')
             denied = subprocess.run(command, env=env, capture_output=True, timeout=10)
@@ -167,10 +206,17 @@ def main():
                     os.environ['XAUTHORITY'] = auth
 
             remote_root = remote.screen().root
-            xterm = wait(lambda: next((window for window in remote_root.query_tree().children
-                                       if window.get_wm_class() == ('xterm', 'XTerm') and
-                                       window.get_attributes().map_state == X.IsViewable), None),
-                         app, 'remote xterm')
+
+            def managed_xterm():
+                listing = remote_root.get_full_property(remote.intern_atom('_NET_CLIENT_LIST'), X.AnyPropertyType)
+                if listing:
+                    for xid in listing.value:
+                        window = remote.create_resource_object('window', xid)
+                        if window.get_wm_class() == ('xterm', 'XTerm') and window.query_tree().parent.id != remote_root.id:
+                            return window
+
+            xterm = wait(managed_xterm, app, 'Window Maker managing the remote xterm')
+            wait(lambda: b'wmaker stderr fixture' in diagnostics.read_bytes(), app, 'Window Maker stderr')
             def rendered_stream():
                 data = record.read_bytes().partition(b'\x1b[?1003h')[2]
                 return re.search(rb'\x1bP[0-9;]*q[^\x1b]*\x1b\\', data)
@@ -200,6 +246,7 @@ def main():
                 time.sleep(.02)
             assert app.wait(timeout=10) == 0, (evidence / 'client.log').read_text()
             assert b'exit\r' in replies.read_bytes()
+            assert b'wmaker stderr fixture' not in record.read_bytes()
             assert not directory.exists(), 'Remote session directory survived session exit'
             assert not staging.exists(), 'Remote upload staging survived session exit'
             assert installed.read_bytes() == expected, 'Installed binary did not persist'
@@ -222,6 +269,9 @@ def main():
             gui_display = gui_directory / 'display'
             wait(lambda: gui_display.read_text().strip() if gui_display.is_file() else '',
                  gui, 'GUI Xsixel display')
+            gui_log = root / 'client-data/dyne/sixel-client/xsixel.log'
+            wait(lambda: gui_log.is_file() and b'wmaker stderr fixture' in gui_log.read_bytes(),
+                 gui, 'GUI Window Maker log')
             gui_staging = (gui_directory / 'upload').resolve()
             assert installed.stat().st_ino != original_inode, 'Second upload did not replace the first'
             assert (gui_staging / 'session-Xsixel').samefile(installed)
@@ -232,7 +282,27 @@ def main():
             assert installed.read_bytes() == expected
             close(local, returned)
             assert gui.wait(timeout=5) == 0
-            print('Xsixel: verified host check, exact SCP payload, private X11 display, SIXEL, input, and CLI and GUI cleanup')
+
+            (root / 'bad-term').touch()
+            failed = subprocess.run(command, env=env, capture_output=True, timeout=15)
+            assert failed.returncode and b'Could not initialize terminal' in diagnostics.read_bytes()
+            assert b'Could not initialize terminal' not in record.read_bytes()
+            (root / 'bad-term').unlink()
+
+            (root / 'machine').write_text('loongarch64\n')
+            state = commands.stat().st_size
+            missing = subprocess.run(command, env=env, capture_output=True, timeout=10)
+            assert missing.returncode and b'Xsixel requires a supported Linux SSH host' in missing.stderr
+            assert not re.search(rb'^command: scp ', commands.read_bytes()[state:], re.MULTILINE)
+
+            if alternate:
+                (root / 'machine').write_text('aarch64\n')
+                (root / 'capture-upload').touch()
+                selected = subprocess.run(command, env=env, capture_output=True, timeout=15)
+                assert selected.returncode and (root / 'uploaded').read_bytes() == alternate.read_bytes()
+                assert installed.read_bytes() == expected
+
+            print('Xsixel: verified payload selection, private X11, Window Maker, separate stderr, SIXEL input and cleanup')
         finally:
             if (root / 'cli-commands.log').exists():
                 (evidence / 'cli-commands.log').write_bytes((root / 'cli-commands.log').read_bytes())

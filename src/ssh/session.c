@@ -263,6 +263,10 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
             if(n>0){if((size_t)n<s->writing)++s->stats.short_writes;s->start+=(size_t)n;s->writing=0;if(s->start==s->end)s->start=s->end=0;}
             else if(n!=0&&n!=LIBSSH2_ERROR_EAGAIN)return fail(s,"SSH write failed");
         }
+#ifdef SIXEL_HAS_XSIXEL
+        if(s->xsixel && st_xsixel_read_log(s->xsixel,s->config.diagnostics,s->config.diagnostics_user)<0)
+            return fail(s,st_xsixel_error(s->xsixel));
+#endif
         for(int i=0;i<4;++i){
             unsigned char bytes[4096];ssize_t n=libssh2_channel_read(s->channel,(char *)bytes,sizeof(bytes));
             ++s->stats.reads;
@@ -290,7 +294,7 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
     case XSIXEL_RELEASE:
 #ifdef SIXEL_HAS_XSIXEL
         if(monotonic_ms() - s->began_ms >= 5000)return fail(s,"Xsixel cleanup timed out");
-        rc=st_xsixel_release(s->xsixel);
+        rc=st_xsixel_release(s->xsixel,s->config.diagnostics,s->config.diagnostics_user);
         if(rc<0)return fail(s,st_xsixel_error(s->xsixel));
         if(rc>0)return 1;
 #endif
