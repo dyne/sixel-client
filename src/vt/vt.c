@@ -510,6 +510,10 @@ const st_vt_cell *st_vt_cell_at(const st_vt *t, int row, int col)
     return &t->active->cells[(size_t)row * t->config.columns + col];
 }
 uint64_t st_vt_sixel_bytes(const st_vt *t) { return t ? t->sixel_bytes : 0; }
+int st_vt_sixel_in_progress(const st_vt *t)
+{
+    return t && (t->parser == SIXEL || t->parser == SIXEL_ESC);
+}
 int st_vt_render_rgb(const st_vt *t, uint8_t *rgb, size_t stride, st_vt_painter paint, void *user)
 {
     if (!t || !rgb || stride < (size_t)t->config.columns * t->config.cell_width * 3 ||

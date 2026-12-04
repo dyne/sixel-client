@@ -181,7 +181,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
         result = 1;
         goto cleanup;
     }
-    window = st_window_create(options->width, options->height, font, output, &dest);
+    window = st_window_create(options->width, options->height, font, output, &dest, config.xsixel != 0);
     if (!window) {
         result = session_error(message, "Window: %s", SDL_GetError());
         goto cleanup;

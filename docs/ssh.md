@@ -49,11 +49,11 @@ There is no accept-new or verification bypass. The exact-name lookup uses
 avoiding the generic-host fallback of checkp at nondefault ports.
 
 One xterm-compatible PTY carries shell input, VT replies, mouse events and raw
-host bytes. Its initial rows/columns come from SDL's measured text grid and
-its pixel dimensions from the actual drawable. Every valid geometry change
-sends a PTY window-change request. Transient tiny/minimized drawables retain
-the last valid geometry as in replay mode. Xsixel still needs restarting at
-its new viewport size. No SSH command output is interpreted as a local command.
+host bytes. Shell and command sessions take rows and columns from SDL's
+measured text grid and pixel dimensions from the drawable. Every valid geometry
+change sends a PTY window-change request for these sessions. Transient
+tiny/minimized drawables retain the last valid terminal geometry as in replay
+mode. No SSH command output is interpreted as a local command.
 
 Each event-loop iteration makes a nonblocking SSH step and reads at most
 16 KiB. Outgoing bytes use one ordered 1 MiB bounded queue; a pending
@@ -126,7 +126,12 @@ starts the window manager and the initial xterm as separate processes. Programs
 started from xterm inherit `DISPLAY` and `XAUTHORITY`. Exiting xterm or
 the window manager ends the session. The installed binary persists between
 sessions. The authority file and upload staging are removed on exit or
-disconnect. Choose the SIXEL window size before connecting.
+disconnect. Xsixel uses the terminal grid at connection time for its X11
+resolution. Resizing the client scales the desktop to fit and keeps its aspect
+ratio and mouse coordinates aligned. Reconnect at the desired window size to
+change the X11 resolution. The client hides its local pointer over the running
+desktop so you see the remote X11 pointer, and restores it when you leave the
+desktop area.
 
 Xsixel and the window manager send stderr through a separate SSH channel. CLI
 sessions write it to local stderr by default, or append it to the path
@@ -142,7 +147,8 @@ privileges to allocate a PTY. The daemon uses only the test's loopback port,
 temporary keys and private home directory.
 The test needs `xmessage` from the host's X11 utilities. It types a command into
 the remote xterm and verifies that the new X11 window paints its confirmation
-in the local SDL window. Linux CI runs this check on x86_64 and saves
+in the local SDL window after a resize. It also checks pointer alignment and
+local cursor visibility. Linux CI runs this check on x86_64 and saves
 `xsixel-confirmation.png` in the `xsixel-ssh-evidence` artifact.
 
 ### Building Xsixel
