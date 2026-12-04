@@ -19,7 +19,8 @@ Xsixel uses the terminal pixel dimensions at startup. When the tty reports
 only rows and columns, Xsixel queries the terminal for its pixel size.
 If the query goes unanswered, it uses the reported cell size when available
 or assumes 8 by 16 pixels per cell.
-Restart Xsixel after resizing the terminal.
+Use \fB-autoresize\fP with sixel-client to resize the X11 screen when the
+client window size settles. Standalone sessions use the initial resolution.
 With the fixed palette and known cell dimensions, screen damage triggers a partial repaint. While terminal output is
 blocked, the server merges new damage and continues handling input.
 .PP
@@ -29,6 +30,11 @@ wheel use xterm-style mouse reports. Xsixel tries SGR pixel mode (1016)
 and uses pixel coordinates when the terminal confirms the mode is active.
 Otherwise it uses character-cell coordinates.
 .SH OPTIONS
+.TP
+.B \-autoresize
+Follow PTY geometry changes and update the live X11 screen through RandR.
+This option also enables \fB-localcursor\fP and sends size notifications for
+sixel-client to synchronize its canvas with the new full frames.
 .TP
 .B \-localcursor
 Leave the pointer out of the SIXEL image and send cursor shapes and hotspots

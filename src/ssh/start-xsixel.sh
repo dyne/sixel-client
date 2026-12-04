@@ -36,6 +36,7 @@ printf 'ffff 0000 0000 0012 4d49542d4d414749432d434f4f4b49452d31 0010 %s\n' "$co
 xsixel="$dir/upload/session-Xsixel"
 set -- -auth "$XAUTHORITY" -nolisten tcp -displayfd 4
 case $("$xsixel" -help 2>&1) in
+    *'-autoresize '*) set -- "$@" -autoresize ;;
     *'-localcursor '*) set -- "$@" -localcursor ;;
 esac
 exec 3<&0

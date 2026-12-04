@@ -20,6 +20,8 @@ static enum { COLOR_FIXED, COLOR_ADAPTIVE, COLOR_HIGH } colorMode = COLOR_FIXED;
 
 static Bool damageUpdates = TRUE;
 static Bool localCursor;
+static Bool autoResize, sizePending;
+static int columns, lines;
 static int width, height, cellWidth, cellHeight, textWidth, textHeight;
 static Bool firstFrame;
 static BoxRec pending;
@@ -40,6 +42,10 @@ static void drainOutput(int fd, int ready, void *data);
 int
 ddxProcessArgument(int argc, char *argv[], int i)
 {
+    if (!strcmp(argv[i], "-autoresize")) {
+        autoResize = localCursor = TRUE;
+        return 1;
+    }
     if (!strcmp(argv[i], "-localcursor")) {
         localCursor = TRUE;
         return 1;
@@ -76,12 +82,19 @@ ddxUseMsg(void)
     ErrorF("-damage | -nodamage   automatic cell-aligned patches (default) or full frames\n");
     ErrorF("-colors fixed|adaptive|high   fixed xterm palette (default), per-frame palette or 15-bit SIXEL\n");
     ErrorF("-localcursor   send cursor shapes for local display without painting them in SIXEL\n");
+    ErrorF("-autoresize    follow PTY size changes in a managed sixel-client session\n");
 }
 
 Bool
 xsixelUsesLocalCursor(void)
 {
     return localCursor;
+}
+
+Bool
+xsixelUsesAutoResize(void)
+{
+    return autoResize;
 }
 
 /** Only the fixed palette can safely be shared by independently painted patches. */
@@ -98,12 +111,13 @@ writePixels(char *data, int size, void *closure)
     return fwrite(data, 1, size, stream);
 }
 
-/** Reset per-display presentation state and allocate the encoder. */
-void
-xsixelStartOutput(int w, int h, int cols, int rows, int cw, int ch)
+static void
+setOutputGeometry(int w, int h, int cols, int rows, int cw, int ch)
 {
     width = w;
     height = h;
+    columns = cols;
+    lines = rows;
     /* Some ptys include border pixels in their reported window dimensions. */
     cellWidth = cw;
     cellHeight = ch;
@@ -114,6 +128,14 @@ xsixelStartOutput(int w, int h, int cols, int rows, int cw, int ch)
     textWidth = cols * cellWidth;
     textHeight = rows * cellHeight;
     firstFrame = TRUE;
+    sizePending = autoResize;
+}
+
+/** Reset per-display presentation state and allocate the encoder. */
+void
+xsixelStartOutput(int w, int h, int cols, int rows, int cw, int ch)
+{
+    setOutputGeometry(w, h, cols, rows, cw, ch);
     pending = (BoxRec){0};
     pointerShape.pending = FALSE;
     const char *path = ttyname(STDOUT_FILENO);
@@ -131,6 +153,20 @@ xsixelStartOutput(int w, int h, int cols, int rows, int cw, int ch)
         sixel_dither_set_pixelformat(palette, SIXEL_PIXELFORMAT_RGB888);
         sixel_dither_set_diffusion_type(palette, SIXEL_DIFFUSE_NONE);
     }
+}
+
+/** Keep an already-started packet intact, then announce the size and send a full frame. */
+void
+xsixelResizeOutput(ScreenPtr screen, int w, int h, int cols, int rows)
+{
+    unsigned char *pixels = realloc(rgb, (size_t)w * h * 3);
+    if (!pixels)
+        FatalError("Could not resize the SIXEL buffer\n");
+    rgb = pixels;
+    setOutputGeometry(w, h, cols, rows, w / cols, h / rows);
+    pending = (BoxRec){0, 0, w, h};
+    if (!SetNotifyFd(tty, drainOutput, X_NOTIFY_WRITE, screen))
+        FatalError("Could not monitor resized terminal output\n");
 }
 
 static Bool
@@ -296,6 +332,10 @@ preparePacket(ScreenPtr screen)
             fprintf(stream, "%08x", (unsigned)pointerShape.pixels[i]);
         fputs("\033\\", stream);
         pointerShape.pending = FALSE;
+    }
+    if (sizePending) {
+        fprintf(stream, "\033[=1;%d;%d;%d;%dt", width, height, columns, lines);
+        sizePending = FALSE;
     }
     Bool encoded = pending.x1 == pending.x2 || SIXEL_SUCCEEDED(encodeDamage(screen));
     int failed = ferror(stream);

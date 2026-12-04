@@ -4,6 +4,7 @@
 #include "vt/vt.h"
 #include <SDL3/SDL.h>
 typedef struct st_window st_window;
+typedef struct { int width, height, rows, columns; } st_window_size;
 typedef struct {
     int width, height, window_width, window_height, rows, columns;
     int cell_width, cell_height, origin_x, origin_y;
@@ -15,7 +16,6 @@ typedef struct {
 } st_window_stats;
 /* All operations, including destruction, run on the SDL main thread.
  * SDL/TTF initialization belongs to the caller. Font is opened privately. */
-/* Xsixel keeps its initial terminal grid for the lifetime of the remote display. */
 st_window *st_window_create(int width, int height, const char *font, st_vt_output output, void *user,
                             bool xsixel);
 void st_window_destroy(st_window *window);
@@ -25,6 +25,8 @@ bool st_window_present(st_window *window);
 bool st_window_recreate(st_window *window);
 void st_window_blink(st_window *window);
 void st_window_stats_get(st_window *window, st_window_stats *stats);
+/* The next PTY size, debounced until the client window settles for Xsixel. */
+st_window_size st_window_pty_size(st_window *window);
 const st_vt *st_window_terminal(st_window *window);
 SDL_Window *st_window_native(st_window *window);
 /* CPU and renderer captures for regression tools; no presentation side effect. */

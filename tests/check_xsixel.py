@@ -240,6 +240,11 @@ def main():
             window.set_input_focus(X.RevertToParent, X.CurrentTime)
             local.sync()
             canvas = remote_root.get_geometry()
+            announcement = rb'\x1b\[=1;(\d+);(\d+);(\d+);(\d+)t'
+            initial = wait(lambda: re.search(announcement, record.read_bytes()), app, 'Xsixel resize support')
+            pixel_width, pixel_height, columns, rows = map(int, initial.groups())
+            assert (pixel_width, pixel_height) == (canvas.width, canvas.height)
+            cell_width, cell_height = pixel_width // columns, pixel_height // rows
 
             def resize_view(width, height):
                 window.configure(x=0, y=0, width=width, height=height)
@@ -250,6 +255,19 @@ def main():
                 else:
                     view_width, view_height = width, width * canvas.height // canvas.width
                 return width, height, (width - view_width) // 2, (height - view_height) // 2, view_width, view_height
+
+            def wait_for_resize(width, height, offset):
+                want = width // cell_width * cell_width, height // cell_height * cell_height
+
+                def complete():
+                    data = record.read_bytes()[offset:]
+                    match = re.search(announcement + rb'\x1b\[\?80h\x1b\[H\x1bP[0-9;]*q[^\x1b]*\x1b\\', data)
+                    size = remote_root.get_geometry()
+                    if match and tuple(map(int, match.groups()[:2])) == want and (size.width, size.height) == want:
+                        assert len(re.findall(announcement, data)) == 1, 'Expected one settled resize'
+                        return size
+
+                return wait(complete, app, 'new X11 geometry and full SIXEL frame')
 
             def local_point(view, x, y):
                 _, _, left, top, width, height = view
@@ -334,7 +352,21 @@ def main():
             bitmap.free()
             remote.sync()
 
+            offset = record.stat().st_size
+            for width, height in ((910, 680), (980, 740)):
+                resize_view(width, height)
+                time.sleep(.06)
+                size = remote_root.get_geometry()
+                assert (size.width, size.height) == (canvas.width, canvas.height), 'X11 resized during active dragging'
+            resize_view(1050, 800)
+            canvas = wait_for_resize(1050, 800, offset)
             view = resize_view(1050, 800)
+            wait(lambda: managed_window(lambda candidate: candidate.id == xterm.id), app,
+                 'Window Maker still managing the same xterm after growing')
+            point_to(view, canvas.width - 12, canvas.height - 12)
+            wait(lambda: abs(remote_root.query_pointer().root_x - (canvas.width - 12)) <= 1 and
+                 abs(remote_root.query_pointer().root_y - (canvas.height - 12)) <= 1,
+                 app, 'mouse reaches the newly exposed desktop')
             target = remote_root.translate_coords(xterm, 45, 50)
             point_to(view, target.x, target.y)
             wait(pointer_inside_xterm, app, 'mouse position in the enlarged Xsixel viewport', timeout=4)
@@ -375,17 +407,20 @@ def main():
 
             proof = wait(confirmation_pixels, app, 'Xsixel-ready pixels rendered by sixel-client')
             png(evidence / 'xsixel-confirmation.png', width, height, proof)
-            assert proof[:width * 3] == b'\0' * (width * 3), 'Expected a clear letterbox above the scaled desktop'
             assert b'\x1b[?80l' in record.read_bytes()[patch_start:], 'Expected a positioned SIXEL update'
             print('Xsixel confirmation: remote xmessage ran on the new DISPLAY and painted in the SIXEL window',
                   flush=True)
             wait(lambda: not find_probe(), app, 'xmessage exit', timeout=12)
+            offset = record.stat().st_size
+            resize_view(630, 468)
+            canvas = wait_for_resize(630, 468, offset)
             view = resize_view(630, 468)
+            wait(lambda: managed_window(lambda candidate: candidate.id == xterm.id), app,
+                 'Window Maker still managing the same xterm after shrinking')
             target = remote_root.translate_coords(xterm, 55, 60)
             point_to(view, target.x, target.y)
             wait(pointer_inside_xterm, app, 'mouse position in the smaller Xsixel viewport', timeout=4)
-            root_size = remote_root.get_geometry()
-            assert (root_size.width, root_size.height) == (canvas.width, canvas.height)
+            print('Xsixel resize: one settled screen resize per drag, same xterm, aligned pointer and redraw', flush=True)
             xtest.fake_input(local, X.ButtonPress, detail=1)
             xtest.fake_input(local, X.ButtonRelease, detail=1)
             local.sync()

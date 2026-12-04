@@ -43,6 +43,8 @@ struct st_vt {
     int utf_left;
     uint64_t sixel_bytes;
     pointer_message *pointer;
+    st_vt_resize_state resize_state;
+    int resize_rows, resize_columns;
     st_sixel_rect dirty;
 };
 
@@ -452,6 +454,28 @@ static int pointer_parameters(const st_vt *t)
            x < width && y < height;
 }
 
+void st_vt_enable_xsixel_resize(st_vt *t)
+{
+    t->resize_state = ST_VT_RESIZE_PROBE;
+}
+
+int st_vt_request_xsixel_resize(st_vt *t, int rows, int columns)
+{
+    if (t->resize_state != ST_VT_RESIZE_READY || rows < 1 || columns < 1 ||
+        rows > t->config.max_height / t->config.cell_height ||
+        columns > t->config.max_width / t->config.cell_width)
+        return ST_SIXEL_INVALID;
+    t->resize_rows = rows;
+    t->resize_columns = columns;
+    t->resize_state = ST_VT_RESIZE_REQUESTED;
+    return ST_SIXEL_OK;
+}
+
+st_vt_resize_state st_vt_xsixel_resize_state(const st_vt *t)
+{
+    return t->resize_state;
+}
+
 static void pointer_finish(st_vt *t)
 {
     pointer_message *p = t->pointer;
@@ -473,6 +497,44 @@ static void pointer_hex(st_vt *t, unsigned char c)
     if (p->digits % 8 == 0) p->pixels[index] = 0;
     p->pixels[index] = (p->pixels[index] << 4) | (unsigned)digit;
     ++p->digits;
+}
+
+/* Xsixel announces the PTY geometry before the first full frame at that size. */
+static int xsixel_size(st_vt *t)
+{
+    int rows = t->params[4], columns = t->params[3];
+    if (t->invalid || t->intermediate || t->count != 4 || t->params[0] != 1)
+        return ST_SIXEL_OK;
+    if (t->resize_state == ST_VT_RESIZE_PROBE &&
+        rows == t->config.rows && columns == t->config.columns &&
+        t->params[1] == columns * t->config.cell_width && t->params[2] == rows * t->config.cell_height) {
+        t->resize_state = ST_VT_RESIZE_READY;
+    } else if (t->resize_state == ST_VT_RESIZE_REQUESTED &&
+               rows == t->resize_rows && columns == t->resize_columns &&
+               t->params[1] == columns * t->config.cell_width && t->params[2] == rows * t->config.cell_height) {
+        int rc = st_vt_resize(t, rows, columns, t->config.cell_width, t->config.cell_height);
+        if (rc) return rc;
+        for (int i = 0; i < 2; ++i) st_sixel_clear(t->screens[i].sixel);
+        t->last_mouse_x = t->last_mouse_y = -1;
+        t->resize_state = ST_VT_RESIZE_REDRAW;
+    }
+    return ST_SIXEL_OK;
+}
+
+static void finish_sixel(st_vt *t, screen *s)
+{
+    if (t->sixel_error) {
+        st_sixel_cancel(s->sixel);
+        return;
+    }
+    t->last_error = st_sixel_finish(s->sixel);
+    if (!t->last_error && t->resize_state == ST_VT_RESIZE_REDRAW) {
+        st_sixel_image image;
+        if (st_sixel_last_image(s->sixel, &image) && image.row == 0 && image.column == 0 &&
+            image.width >= t->config.columns * t->config.cell_width &&
+            image.height >= t->config.rows * t->config.cell_height)
+            t->resize_state = ST_VT_RESIZE_READY;
+    }
 }
 
 int st_vt_feed(st_vt *t, const void *bytes, size_t length)
@@ -506,7 +568,13 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
             if (c == 27) t->parser = ESCAPE;
             else if (c < 32) control(t, c);
             else if (c >= 0x40 && c <= 0x7e) {
-                if (t->parser == CSI) { csi(t, c); t->parser = GROUND; }
+                if (t->parser == CSI) {
+                    if (c == 't' && t->prefix == '=') {
+                        int rc = xsixel_size(t);
+                        if (rc) return rc;
+                    } else csi(t, c);
+                    t->parser = GROUND;
+                }
                 else if (c == 'q' && !t->prefix && !t->intermediate && !t->invalid) {
                     t->sixel_error = st_sixel_begin(s->sixel, t->params[0], t->params[1], t->params[2]);
                     if (t->sixel_error) t->last_error = t->sixel_error;
@@ -522,8 +590,7 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
             if(c != 27 && c != 0x9c && t->sixel_bytes != UINT64_MAX) ++t->sixel_bytes;
             if (c == 27) t->parser = SIXEL_ESC;
             else if (c == 0x9c) {
-                if (!t->sixel_error) t->last_error = st_sixel_finish(s->sixel);
-                else st_sixel_cancel(s->sixel);
+                finish_sixel(t, s);
                 t->parser = GROUND;
             } else if (!t->sixel_error) {
                 t->sixel_error = st_sixel_feed(s->sixel, &c, 1);
@@ -532,8 +599,7 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
             break;
         case SIXEL_ESC:
             if (c == '\\') {
-                if (!t->sixel_error) t->last_error = st_sixel_finish(s->sixel);
-                else st_sixel_cancel(s->sixel);
+                finish_sixel(t, s);
                 t->parser = GROUND;
             } else {
                 st_sixel_cancel(s->sixel); t->parser = ESCAPE;

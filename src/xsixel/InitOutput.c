@@ -152,22 +152,77 @@ outputValidateMode(ScreenPtr pScreen, RROutputPtr output, RRModePtr mode)
 }
 
 static Bool
-screenSetSize(ScreenPtr pScreen, CARD16 width, CARD16 height,
-              CARD32 mmWidth, CARD32 mmHeight)
+setScreenDimensions(ScreenPtr pScreen, CARD16 width, CARD16 height,
+                    CARD32 mmWidth, CARD32 mmHeight)
 {
     rrScrPrivPtr pScrPriv = rrGetScrPriv(pScreen);
 
-    SetRootClip(pScreen, ROOT_CLIP_NONE);
     pScreen->width = width;
     pScreen->height = height;
     pScreen->mmWidth = mmWidth;
     pScreen->mmHeight = mmHeight;
     SetRootClip(pScreen, ROOT_CLIP_FULL);
-
+    if (!RROutputSetPhysicalSize(pScrPriv->outputs[0], mmWidth, mmHeight))
+        return FALSE;
     RRScreenSizeNotify(pScreen);
     RRTellChanged(pScreen);
+    return TRUE;
+}
 
-    return RROutputSetPhysicalSize(pScrPriv->outputs[0], mmWidth, mmHeight);
+static Bool
+screenSetSize(ScreenPtr screen, CARD16 width, CARD16 height, CARD32 mmWidth, CARD32 mmHeight)
+{
+    if (xsixelUsesAutoResize())
+        return width == fbWidth && height == fbHeight; /* The PTY is authoritative. */
+    SetRootClip(screen, ROOT_CLIP_NONE);
+    return setScreenDimensions(screen, width, height, mmWidth, mmHeight);
+}
+
+static RRModePtr
+xsixelMode(int width, int height)
+{
+    char name[64];
+    snprintf(name, sizeof(name), "%dx%d", width, height);
+    xRRModeInfo mode = {.width = width, .height = height, .nameLength = strlen(name)};
+    return RRModeGet(&mode, name);
+}
+
+Bool
+xsixelResizeScreen(int width, int height, int cols, int rows)
+{
+    ScreenPtr screen = screenInfo.screens[0];
+    PixmapPtr pixmap = screen->GetScreenPixmap(screen);
+    rrScrPrivPtr randr = rrGetScrPriv(screen);
+    RROutputPtr output = randr->outputs[0];
+    int stride = PixmapBytePad(width, XSIXEL_DEPTH);
+    int copyWidth = min(fbWidth, width) * (XSIXEL_BPP / 8);
+    unsigned char *pixels = calloc(height, stride);
+    RRModePtr mode = pixels ? xsixelMode(width, height) : NULL;
+    if (!mode || !RROutputSetModes(output, &mode, 1, 0)) {
+        if (mode)
+            RRModeDestroy(mode);
+        free(pixels);
+        return FALSE;
+    }
+
+    SetRootClip(screen, ROOT_CLIP_NONE);
+    for (int y = 0; y < min(fbHeight, height); ++y)
+        memcpy(pixels + (size_t)y * stride,
+               (unsigned char *)framebuffer + (size_t)y * pixmap->devKind, copyWidth);
+    if (!screen->ModifyPixmapHeader(pixmap, width, height, -1, -1, stride, pixels))
+        FatalError("Could not resize the Xsixel screen pixmap\n");
+    free(framebuffer);
+    framebuffer = pixels;
+    fbWidth = width;
+    fbHeight = height;
+    xsixelResizeOutput(screen, width, height, cols, rows);
+
+    int mmWidth = max(1, width * 25.4 / monitorResolution);
+    int mmHeight = max(1, height * 25.4 / monitorResolution);
+    if (!RRCrtcNotify(randr->crtcs[0], mode, 0, 0, RR_Rotate_0, NULL, 1, &output) ||
+        !setScreenDimensions(screen, width, height, mmWidth, mmHeight))
+        FatalError("Could not publish the resized Xsixel screen\n");
+    return TRUE;
 }
 
 static Bool
@@ -195,7 +250,8 @@ xsixelRandRInit(ScreenPtr pScreen)
     pScrPriv->rrScreenSetSize = screenSetSize;
     pScrPriv->rrOutputValidateMode = outputValidateMode;
 
-    RRScreenSetSizeRange(pScreen, 1, 1, fbWidth, fbHeight);
+    RRScreenSetSizeRange(pScreen, 1, 1, xsixelUsesAutoResize() ? XSIXEL_MAX_WIDTH : fbWidth,
+                         xsixelUsesAutoResize() ? XSIXEL_MAX_HEIGHT : fbHeight);
 
     RRCrtcPtr crtc = RRCrtcCreate(pScreen, NULL);
     if (!crtc)
@@ -212,14 +268,7 @@ xsixelRandRInit(ScreenPtr pScreen)
         !RROutputSetPhysicalSize(output, mmWidth, mmHeight))
         return FALSE;
 
-    char name[64];
-    snprintf(name, sizeof(name), "%dx%d", fbWidth, fbHeight);
-    xRRModeInfo modeInfo = {
-        .width = fbWidth,
-        .height = fbHeight,
-        .nameLength = strlen(name),
-    };
-    RRModePtr mode = RRModeGet(&modeInfo, name);
+    RRModePtr mode = xsixelMode(fbWidth, fbHeight);
     return mode &&
            RROutputSetModes(output, &mode, 1, 0) &&
            RRCrtcNotify(crtc, mode, 0, 0, RR_Rotate_0, NULL, 1, &output);
