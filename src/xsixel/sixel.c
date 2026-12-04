@@ -11,9 +11,13 @@
 #include <curses.h>
 #include <sys/ioctl.h>
 #include <poll.h>
+#include <signal.h>
 #include <unistd.h>
 
 static SCREEN *terminal;
+static OsTimerPtr resizeTimer;
+static struct sigaction savedWinch;
+static Bool winchOverridden;
 static DeviceIntPtr keyboard;
 static DeviceIntPtr pointer;
 static int width, height, cols, rows;
@@ -27,6 +31,10 @@ static int cellWidth, cellHeight;
 void
 xsixelClose(void)
 {
+    if (resizeTimer) {
+        TimerFree(resizeTimer);
+        resizeTimer = NULL;
+    }
     xsixelStopOutput();
     if (terminal) {
         RemoveNotifyFd(STDIN_FILENO);
@@ -35,6 +43,10 @@ xsixelClose(void)
         endwin();
         delscreen(terminal);
         terminal = NULL;
+    }
+    if (winchOverridden) {
+        sigaction(SIGWINCH, &savedWinch, NULL);
+        winchOverridden = FALSE;
     }
 }
 
@@ -178,6 +190,14 @@ xsixelOpen(int *screenWidth, int *screenHeight)
     terminal = newterm(NULL, stdout, stdin);
     if (!terminal)
         FatalError("Could not initialize terminal (check TERM)\n");
+    if (xsixelUsesAutoResize()) {
+        /* ncurses' implicit resize can write escape sequences between SIXEL chunks. */
+        struct sigaction ignore = {.sa_handler = SIG_IGN};
+        sigemptyset(&ignore.sa_mask);
+        if (sigaction(SIGWINCH, &ignore, &savedWinch) < 0)
+            FatalError("Could not manage terminal resize notifications\n");
+        winchOverridden = TRUE;
+    }
     cbreak();
     noecho();
     fputs("\033[?80s", stdout);
@@ -363,6 +383,27 @@ readInput(int fd, int ready, void *data)
     }
 }
 
+/* SSH window-change does not make the tty readable. Check its geometry in the
+ * X server event loop, with no framebuffer work in a signal handler. */
+static CARD32
+checkTerminalSize(OsTimerPtr timer, CARD32 now, void *data)
+{
+    struct winsize size;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 &&
+        size.ws_col && size.ws_row && size.ws_xpixel && size.ws_ypixel &&
+        size.ws_xpixel <= XSIXEL_MAX_WIDTH && size.ws_ypixel <= XSIXEL_MAX_HEIGHT &&
+        size.ws_xpixel % size.ws_col == 0 && size.ws_ypixel % size.ws_row == 0 &&
+        (size.ws_xpixel != width || size.ws_ypixel != height || size.ws_col != cols || size.ws_row != rows)) {
+        if (!xsixelResizeScreen(size.ws_xpixel, size.ws_ypixel, size.ws_col, size.ws_row))
+            FatalError("Could not allocate the resized Xsixel screen\n");
+        width = size.ws_xpixel;
+        height = size.ws_ypixel;
+        cols = size.ws_col;
+        rows = size.ws_row;
+    }
+    return 40;
+}
+
 /** Deliver tty input to the framebuffer server's keyboard and pointer devices. */
 void
 xsixelInput(DeviceIntPtr k, DeviceIntPtr p)
@@ -371,4 +412,6 @@ xsixelInput(DeviceIntPtr k, DeviceIntPtr p)
     pointer = p;
     if (!SetNotifyFd(STDIN_FILENO, readInput, X_NOTIFY_READ, NULL))
         FatalError("Could not register terminal input\n");
+    if (xsixelUsesAutoResize() && !(resizeTimer = TimerSet(NULL, 0, 40, checkTerminalSize, NULL)))
+        FatalError("Could not monitor the terminal size\n");
 }

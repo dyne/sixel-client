@@ -59,6 +59,53 @@ static void xsixel_native_cursor(st_window *w)
     puts("Native SDL installed the X11 cursor shape and restored the default");
 }
 
+static void xsixel_resize(st_window *w)
+{
+    SDL_Window *native = st_window_native(w);
+    st_window_stats before, waiting;
+    st_window_stats_get(w, &before);
+    char sequence[128];
+    snprintf(sequence, sizeof(sequence), "\033[=1;%d;%d;%d;%dt", before.width, before.height,
+             before.columns, before.rows);
+    feed(w, sequence);
+
+    require(SDL_SetWindowSize(native, before.window_width + 40, before.window_height + 25));
+    require(SDL_SyncWindow(native));
+    pump(w);
+    require(st_window_pty_size(w).width == before.width);
+    require(SDL_SetWindowSize(native, before.window_width + 90, before.window_height + 50));
+    require(SDL_SyncWindow(native));
+    pump(w);
+    require(st_window_pty_size(w).width == before.width);
+    Uint64 deadline = SDL_GetTicks() + 2000;
+    st_window_size size;
+    do {
+        pump(w);
+        size = st_window_pty_size(w);
+        if (size.width != before.width) break;
+        if (SDL_GetTicks() >= deadline) require(SDL_SetError("Settled Xsixel size was not requested"));
+        SDL_Delay(5);
+    } while (true);
+
+    snprintf(sequence, sizeof(sequence), "\033[=1;%d;%d;%d;%dt\033[?80h\033[H\033Pq\"1;1;%d;%d#1;2;100;0;0",
+             size.width, size.height, size.columns, size.rows, size.width, size.height);
+    feed(w, sequence);
+    snprintf(sequence, sizeof(sequence), "!%d~-", size.width);
+    for (int y = 0; y + 6 < size.height; y += 6) feed(w, sequence);
+    snprintf(sequence, sizeof(sequence), "!%d~", size.width);
+    feed(w, sequence);
+    require(st_window_present(w));
+    st_window_stats_get(w, &waiting);
+    require(waiting.width == before.width && waiting.height == before.height &&
+            waiting.upload_pixels == before.upload_pixels);
+    feed(w, "\033\\");
+    require(st_window_present(w));
+    st_window_stats_get(w, &waiting);
+    require(waiting.width == size.width && waiting.height == size.height &&
+            waiting.last_upload.w == size.width && waiting.last_upload.h == size.height);
+    puts("SDL kept the old canvas until the settled size arrived with a complete frame");
+}
+
 static int xsixel_patch(const char *font)
 {
     require(SDL_Init(SDL_INIT_VIDEO));
@@ -92,6 +139,7 @@ static int xsixel_patch(const char *font)
     require(after.upload_pixels - before.upload_pixels == 24 * 12);
     if (strcmp(SDL_GetCurrentVideoDriver(), "dummy"))
         xsixel_native_cursor(w);
+    xsixel_resize(w);
     st_window_destroy(w);
     TTF_Quit();
     SDL_Quit();

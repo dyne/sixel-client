@@ -40,6 +40,15 @@ int st_vt_sixel_in_progress(const st_vt *terminal);
 typedef void (*st_vt_pointer_handler)(void *user, int width, int height, int hot_x, int hot_y,
                                       const uint32_t *pixels);
 int st_vt_set_pointer_handler(st_vt *terminal, st_vt_pointer_handler handler, void *user);
+/* Managed Xsixel sends its initial size and acknowledges PTY changes in the
+ * stream. The new geometry is ready after the first complete SIXEL frame. */
+typedef enum {
+    ST_VT_RESIZE_OFF, ST_VT_RESIZE_PROBE, ST_VT_RESIZE_READY,
+    ST_VT_RESIZE_REQUESTED, ST_VT_RESIZE_REDRAW
+} st_vt_resize_state;
+void st_vt_enable_xsixel_resize(st_vt *terminal);
+int st_vt_request_xsixel_resize(st_vt *terminal, int rows, int columns);
+st_vt_resize_state st_vt_xsixel_resize_state(const st_vt *terminal);
 int st_vt_render_rgb(const st_vt *terminal, uint8_t *rgb, size_t stride,
                      st_vt_painter paint, void *user);
 int st_vt_take_damage(st_vt *terminal, st_sixel_rect *rectangle);

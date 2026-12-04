@@ -27,9 +27,11 @@ typedef struct {
 
 typedef struct {
     st_window *window;
+    destination *dest;
     FILE *record;
     FILE *log;
-    bool failed, log_failed;
+    int ssh_state;
+    bool failed, log_failed, resize_failed, busy;
 } live_input;
 
 enum { RESOLVING, RESOLVED, DISCARDED };
@@ -109,6 +111,46 @@ static void receive_diagnostics(void *user, const void *bytes, size_t length)
         input->log_failed = true;
 }
 
+static st_ssh_size terminal_pty_size(st_window *window)
+{
+    st_window_size size = st_window_pty_size(window);
+    return (st_ssh_size){size.rows, size.columns, size.width, size.height};
+}
+
+static void advance_ssh(live_input *live)
+{
+    if (live->ssh_state != 1) return;
+    bool busy = live->busy;
+    live->busy = true;
+    st_ssh *ssh = live->dest->ssh;
+    st_ssh_resize(ssh, terminal_pty_size(live->window));
+    live->ssh_state = st_ssh_step(ssh, receive, live);
+    live->busy = busy;
+}
+
+static bool SDLCALL watch_live_resize(void *user, SDL_Event *event)
+{
+    if (event->type != SDL_EVENT_WINDOW_EXPOSED || event->window.data1 != 1 || !SDL_IsMainThread())
+        return true;
+    live_input *live = user;
+    if (live->busy || live->resize_failed || live->failed || live->log_failed ||
+        !live->dest->ssh || !st_ssh_ready(live->dest->ssh) || live->ssh_state != 1 ||
+        event->window.windowID != SDL_GetWindowID(st_window_native(live->window)))
+        return true;
+
+    /* SDL posts these expose ticks from Windows' modal move/resize loop,
+     * where the ordinary event loop cannot deliver the debounced PTY size. */
+    live->busy = true;
+    if (st_window_event(live->window, event)) {
+        advance_ssh(live);
+        if (!live->failed && !st_window_present(live->window)) live->resize_failed = true;
+    } else {
+        live->resize_failed = true;
+    }
+    live->busy = false;
+    return true;
+}
+
 static int session_error(char *message, const char *format, ...)
 {
     va_list args;
@@ -146,10 +188,10 @@ static int run_terminal(const launch_options *options, const char *font, char *m
     st_window *window = NULL;
     connection_attempt *attempt = NULL;
     destination dest = {0};
-    live_input live = {0};
+    live_input live = {.dest = &dest, .ssh_state = 1};
     FILE *input = NULL;
     int result = 0;
-    bool connected = false, eof = false;
+    bool connected = false, eof = false, watching_resize = false;
 
     if (config.xsixel) {
         char *directory = gui ? SDL_GetPrefPath("dyne", "sixel-client") : NULL;
@@ -193,9 +235,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
             result = session_error(message, "Window: %s", SDL_GetError());
             goto cleanup;
         }
-        st_window_stats stats;
-        st_window_stats_get(window, &stats);
-        config.size = (st_ssh_size){stats.rows, stats.columns, stats.width, stats.height};
+        config.size = terminal_pty_size(window);
         attempt = start_connection(config, options->form);
         if (!attempt) {
             result = session_error(message, "Could not start SSH connection.");
@@ -207,6 +247,13 @@ static int run_terminal(const launch_options *options, const char *font, char *m
         perror("host recording");
         result = 1;
         goto cleanup;
+    }
+    if (config.xsixel) {
+        watching_resize = SDL_AddEventWatch(watch_live_resize, &live);
+        if (!watching_resize) {
+            result = session_error(message, "Window: %s", SDL_GetError());
+            goto cleanup;
+        }
     }
     Uint64 blink = SDL_GetTicks();
     bool closed = false;
@@ -226,6 +273,10 @@ static int run_terminal(const launch_options *options, const char *font, char *m
             }
         }
         if (closed || result) break;
+        if (live.resize_failed) {
+            result = session_error(message, "Could not redraw the Xsixel window during resize.");
+            break;
+        }
         if (attempt && attempt->thread && SDL_GetAtomicInt(&attempt->state) == RESOLVED) {
             SDL_WaitThread(attempt->thread, NULL);
             attempt->thread = NULL;
@@ -238,10 +289,8 @@ static int run_terminal(const launch_options *options, const char *font, char *m
             SDL_SetWindowTitle(native, "sixel-client | Connecting");
         }
         if (dest.ssh) {
-            st_window_stats stats;
-            st_window_stats_get(window, &stats);
-            st_ssh_resize(dest.ssh, (st_ssh_size){stats.rows, stats.columns, stats.width, stats.height});
-            int step = st_ssh_step(dest.ssh, receive, &live);
+            advance_ssh(&live);
+            int step = live.ssh_state;
             if (step < 0) result = session_error(message, "SSH: %s", st_ssh_error(dest.ssh));
             else if (live.log_failed) result = session_error(message, "Could not write the Xsixel diagnostic log.");
             else if (live.failed) result = session_error(message, "Could not render or record the SSH stream.");
@@ -284,8 +333,10 @@ static int run_terminal(const launch_options *options, const char *font, char *m
             blink = SDL_GetTicks();
         }
         if (dest.failed) result = session_error(message, "Could not write terminal replies.");
+        live.busy = true;
         if (!st_window_present(window) && !result)
             result = session_error(message, "Window: %s", SDL_GetError());
+        live.busy = false;
         if (result) break;
         SDL_Delay(8);
     }
@@ -295,6 +346,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
         result = 1;
     }
 cleanup:
+    if (watching_resize) SDL_RemoveEventWatch(watch_live_resize, &live);
     if (live.record && fclose(live.record)) result = 1;
     if (live.log && live.log != stderr && fclose(live.log)) result = 1;
     st_ssh_destroy(dest.ssh);

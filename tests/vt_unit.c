@@ -58,9 +58,40 @@ static void pointer_packets(void)
     st_vt_destroy(t);
 }
 
+static void xsixel_resize_packets(void)
+{
+    st_sixel_config config = {2, 4, 2, 3, 256, 24, 24, 1024 * 1024};
+    st_vt *t = st_vt_create(&config, NULL, NULL);
+    CHECK(t != NULL);
+    feed(t, "\033[=1;8;6;4;2t"); /* Unmanaged terminals ignore the announcement. */
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_OFF);
+    st_vt_enable_xsixel_resize(t);
+    feed(t, "\033[=1;8;6;");
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_PROBE);
+    feed(t, "4;2t");
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_READY);
+    CHECK(st_vt_request_xsixel_resize(t, 9, 6) == ST_SIXEL_INVALID);
+    CHECK(!st_vt_request_xsixel_resize(t, 4, 6));
+    feed(t, "\033[=1;10;12;5;4t");
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_REQUESTED);
+    feed(t, "\033[=1;12;12;6;4t");
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_REDRAW);
+    feed(t, "\033[?80h\033[H\033Pq#1;2;100;0;0~\033\\");
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_REDRAW);
+    feed(t, "\033[?80h\033[H\033Pq\"1;1;12;12#1;2;100;0;0!12~-!12~\033");
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_REDRAW);
+    feed(t, "\\");
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_READY);
+    uint8_t rgb[12 * 12 * 3];
+    CHECK(!st_vt_render_rgb(t, rgb, 12 * 3, NULL, NULL));
+    CHECK(rgb[sizeof(rgb)-3] == 255 && rgb[sizeof(rgb)-2] == 0 && rgb[sizeof(rgb)-1] == 0);
+    st_vt_destroy(t);
+}
+
 int main(void)
 {
     pointer_packets();
+    xsixel_resize_packets();
     sink out={0};st_vt *t=create(&out);
     feed(t,"12345678");CHECK(state(t).wrap_pending);CHECK(state(t).row==0);
     feed(t,"X");CHECK(state(t).row==1);CHECK(cp(t,1,0)=='X');

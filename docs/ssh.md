@@ -126,10 +126,13 @@ starts the window manager and the initial xterm as separate processes. Programs
 started from xterm inherit `DISPLAY` and `XAUTHORITY`. Exiting xterm or
 the window manager ends the session. The installed binary persists between
 sessions. The authority file and upload staging are removed on exit or
-disconnect. Xsixel uses the terminal grid at connection time for its X11
-resolution. Resizing the client scales the desktop to fit and keeps its aspect
-ratio and mouse coordinates aligned. Reconnect at the desired window size to
-change the X11 resolution.
+disconnect. Xsixel starts at the initial terminal grid size. While you resize
+the client window, the last desktop frame scales to fit. After 250 ms without
+a size change, the client updates the PTY and Xsixel resizes the live display
+through RandR. The same X11 session stays open. The client switches the canvas
+and pointer coordinates together after it receives a complete frame at the new
+size. The resolution stays aligned to whole cells, within 2048 × 1024 pixels.
+With a server that lacks live resize, the client scales the initial canvas.
 
 On Windows and Linux, managed sessions enable Xsixel's `-localcursor` option.
 The client moves the pointer locally and forwards motion, clicks and scrolling
@@ -152,7 +155,8 @@ privileges to allocate a PTY. The daemon uses only the test's loopback port,
 temporary keys and private home directory.
 The test needs `xmessage` from the host's X11 utilities. It types a command into
 the remote xterm and verifies that the new X11 window paints its confirmation
-in the local SDL window after a resize. It also checks pointer alignment,
+in the local SDL window after a resize. It also checks that a burst of size
+changes produces a single resize, keeps the same xterm, and preserves pointer alignment,
 native cursor shape and hotspot changes, and that moving across a static
 desktop generates no SIXEL output. Linux CI runs this check on x86_64 and saves
 `xsixel-confirmation.png` in the `xsixel-ssh-evidence` artifact.
