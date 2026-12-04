@@ -35,9 +35,13 @@ printf 'ffff 0000 0000 0012 4d49542d4d414749432d434f4f4b49452d31 0010 %s\n' "$co
 # Give the background server the SSH PTY stdin so device replies and input reach it.
 xsixel="$dir/upload/session-Xsixel"
 set -- -auth "$XAUTHORITY" -nolisten tcp -displayfd 4
-case $("$xsixel" -help 2>&1) in
+help=$("$xsixel" -help 2>&1) || :
+case $help in
     *'-autoresize '*) set -- "$@" -autoresize ;;
     *'-localcursor '*) set -- "$@" -localcursor ;;
+esac
+case $help in
+    *'-frame-acks '*) set -- "$@" -frame-acks ;;
 esac
 exec 3<&0
 "$xsixel" "$@" <&3 3<&- 4>"$dir/display" &

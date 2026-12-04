@@ -24,8 +24,11 @@ static int width, height, cols, rows;
 static Bool pixelMouse;
 /* Outside the range of ncurses' built-in keys and extended terminfo keys. */
 #define KEY_SGR_MOUSE (KEY_MAX + 4096)
+#define KEY_FRAME_ACK (KEY_MAX + 4097)
 static char sgrReport[32];
 static int sgrLength = -1;
+static int ackDigits = -1;
+static unsigned ackId;
 static int cellWidth, cellHeight;
 /** Restore the terminal modes and release the encoder and pixel buffer. */
 void
@@ -40,6 +43,7 @@ xsixelClose(void)
         RemoveNotifyFd(STDIN_FILENO);
         fputs("\033[?1003l\033[?1016l\033[?1006l\033[?80r", stdout);
         sgrLength = -1;
+        ackDigits = -1;
         endwin();
         delscreen(terminal);
         terminal = NULL;
@@ -220,6 +224,8 @@ xsixelOpen(int *screenWidth, int *screenHeight)
     /* Decode both SGR modes here. Ncurses can discard cell-mode releases. */
     if (define_key("\033[<", KEY_SGR_MOUSE) == ERR)
         FatalError("Could not register SGR mouse input\n");
+    if (xsixelUsesFrameAcks() && define_key("\033[=", KEY_FRAME_ACK) == ERR)
+        FatalError("Could not register frame acknowledgements\n");
     refresh();
     /* Anchor full-screen images at the top instead of scrolling the viewport. */
     fputs("\033[?80h\033[?1003h", stdout);
@@ -355,6 +361,30 @@ sgrMouseInput(int key)
     return TRUE;
 }
 
+static Bool
+frameAckInput(int key)
+{
+    if (key == KEY_FRAME_ACK) {
+        ackDigits = 0;
+        ackId = 0;
+        return TRUE;
+    }
+    if (ackDigits < 0)
+        return FALSE;
+    if (key >= '0' && key <= '9') {
+        if (ackDigits < 6) {
+            ++ackDigits;
+            ackId = ackId * 10 + (key - '0');
+        } else
+            ackDigits = 7;
+        return TRUE;
+    }
+    if (key == 'n' && ackDigits <= 6 && ackId)
+        xsixelAcknowledgeFrame(screenInfo.screens[0], ackId);
+    ackDigits = -1;
+    return key == 'n';
+}
+
 /** Drain pending terminal events when the server reports readable input. */
 static void
 readInput(int fd, int ready, void *data)
@@ -366,7 +396,7 @@ readInput(int fd, int ready, void *data)
     }
     int key;
     while ((key = getch()) != ERR) {
-        if (sgrMouseInput(key))
+        if (frameAckInput(key) || sgrMouseInput(key))
             continue;
         switch (key) {
         case KEY_MOUSE: mouseEvent(); break;

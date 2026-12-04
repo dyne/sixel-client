@@ -10,6 +10,8 @@ void xsixelInput(DeviceIntPtr keyboard, DeviceIntPtr pointer);
 Bool xsixelWantsCellSize(void);
 Bool xsixelUsesLocalCursor(void);
 Bool xsixelUsesAutoResize(void);
+Bool xsixelUsesFrameAcks(void);
+void xsixelAcknowledgeFrame(ScreenPtr screen, unsigned id);
 enum { XSIXEL_MAX_WIDTH = 2048, XSIXEL_MAX_HEIGHT = 1024 };
 Bool xsixelResizeScreen(int width, int height, int cols, int rows);
 void xsixelResizeOutput(ScreenPtr screen, int width, int height, int cols, int rows);

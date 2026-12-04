@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include <dix-config.h>
 #include "xsixel.h"
+#include "pacing.h"
 #include "cursorstr.h"
 #include "pixmapstr.h"
 #include "servermd.h"
@@ -20,6 +21,7 @@ static enum { COLOR_FIXED, COLOR_ADAPTIVE, COLOR_HIGH } colorMode = COLOR_FIXED;
 
 static Bool damageUpdates = TRUE;
 static Bool localCursor;
+static Bool frameAcks;
 static Bool autoResize, sizePending;
 static int columns, lines;
 static int width, height, cellWidth, cellHeight, textWidth, textHeight;
@@ -29,6 +31,8 @@ static int tty = -1;
 static char *packet;
 static size_t packetSize, sent;
 static FILE *stream;
+static OsTimerPtr frameTimer;
+static struct xsixel_pacing pacing;
 enum { MAX_CURSOR_SIZE = 128 };
 static struct {
     int width, height, hotX, hotY;
@@ -38,10 +42,21 @@ static struct {
 
 static void drainOutput(int fd, int ready, void *data);
 
+static void
+watchOutput(ScreenPtr screen)
+{
+    if (!SetNotifyFd(tty, drainOutput, X_NOTIFY_WRITE, screen))
+        FatalError("Could not monitor terminal output\n");
+}
+
 /** Select how the RGB framebuffer is represented in SIXEL. */
 int
 ddxProcessArgument(int argc, char *argv[], int i)
 {
+    if (!strcmp(argv[i], "-frame-acks")) {
+        frameAcks = TRUE;
+        return 1;
+    }
     if (!strcmp(argv[i], "-autoresize")) {
         autoResize = localCursor = TRUE;
         return 1;
@@ -83,6 +98,7 @@ ddxUseMsg(void)
     ErrorF("-colors fixed|adaptive|high   fixed xterm palette (default), per-frame palette or 15-bit SIXEL\n");
     ErrorF("-localcursor   send cursor shapes for local display without painting them in SIXEL\n");
     ErrorF("-autoresize    follow PTY size changes in a managed sixel-client session\n");
+    ErrorF("-frame-acks    adapt update pacing using acknowledgements from sixel-client\n");
 }
 
 Bool
@@ -95,6 +111,19 @@ Bool
 xsixelUsesAutoResize(void)
 {
     return autoResize;
+}
+
+Bool
+xsixelUsesFrameAcks(void)
+{
+    return frameAcks;
+}
+
+void
+xsixelAcknowledgeFrame(ScreenPtr screen, unsigned id)
+{
+    if (xsixel_ack_frame(&pacing, id) && pending.x1 != pending.x2)
+        watchOutput(screen);
 }
 
 /** Only the fixed palette can safely be shared by independently painted patches. */
@@ -137,6 +166,7 @@ xsixelStartOutput(int w, int h, int cols, int rows, int cw, int ch)
 {
     setOutputGeometry(w, h, cols, rows, cw, ch);
     pending = (BoxRec){0};
+    pacing = (struct xsixel_pacing){0};
     pointerShape.pending = FALSE;
     const char *path = ttyname(STDOUT_FILENO);
     if (!path || (tty = open(path, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)) < 0)
@@ -165,8 +195,7 @@ xsixelResizeOutput(ScreenPtr screen, int w, int h, int cols, int rows)
     rgb = pixels;
     setOutputGeometry(w, h, cols, rows, w / cols, h / rows);
     pending = (BoxRec){0, 0, w, h};
-    if (!SetNotifyFd(tty, drainOutput, X_NOTIFY_WRITE, screen))
-        FatalError("Could not monitor resized terminal output\n");
+    watchOutput(screen);
 }
 
 static Bool
@@ -229,14 +258,17 @@ xsixelQueueCursor(ScreenPtr screen, CursorPtr cursor)
         }
     }
     pointerShape.pending = TRUE;
-    if (!SetNotifyFd(tty, drainOutput, X_NOTIFY_WRITE, screen))
-        FatalError("Could not monitor terminal output\n");
+    watchOutput(screen);
 }
 
 /** Drop queued damage and cancel a partial DCS before ncurses restores the terminal. */
 void
 xsixelStopOutput(void)
 {
+    if (frameTimer) {
+        TimerFree(frameTimer);
+        frameTimer = NULL;
+    }
     if (tty >= 0) {
         RemoveNotifyFd(tty);
         close(tty);
@@ -320,7 +352,7 @@ encodeDamage(ScreenPtr screen)
 }
 
 static void
-preparePacket(ScreenPtr screen)
+preparePacket(ScreenPtr screen, Bool frame)
 {
     stream = open_memstream(&packet, &packetSize);
     if (!stream)
@@ -333,14 +365,27 @@ preparePacket(ScreenPtr screen)
         fputs("\033\\", stream);
         pointerShape.pending = FALSE;
     }
-    if (sizePending) {
+    if (frame && sizePending) {
         fprintf(stream, "\033[=1;%d;%d;%d;%dt", width, height, columns, lines);
         sizePending = FALSE;
     }
-    Bool encoded = pending.x1 == pending.x2 || SIXEL_SUCCEEDED(encodeDamage(screen));
+    Bool encoded = TRUE;
+    if (frame) {
+        unsigned id = xsixel_begin_frame(&pacing, GetTimeInMillis(), frameAcks);
+        encoded = SIXEL_SUCCEEDED(encodeDamage(screen));
+        if (encoded && id)
+            fprintf(stream, "\033[=%un", id);
+    }
     int failed = ferror(stream);
     if (fclose(stream) || failed || !encoded)
         FatalError("Could not encode terminal output packet\n");
+}
+
+static CARD32
+wakeOutput(OsTimerPtr timer, CARD32 now, void *data)
+{
+    watchOutput(data);
+    return 0;
 }
 
 /** Send one chunk per writable notification, then return to X11 and tty input. */
@@ -351,12 +396,22 @@ drainOutput(int fd, int ready, void *data)
         GiveUp(0);
         return;
     }
-    if (!packet && !pointerShape.pending && pending.x1 == pending.x2) {
-        RemoveNotifyFd(fd);
-        return;
+    if (!packet) {
+        Bool damage = pending.x1 != pending.x2;
+        CARD32 delay = damage ? xsixel_frame_delay(&pacing, GetTimeInMillis()) : 0;
+        if (delay) {
+            frameTimer = TimerSet(frameTimer, 0, delay, wakeOutput, data);
+            if (!frameTimer)
+                FatalError("Could not schedule terminal output\n");
+        } else if (frameTimer) {
+            TimerCancel(frameTimer);
+        }
+        if (!(damage && !delay) && !pointerShape.pending) {
+            RemoveNotifyFd(fd);
+            return;
+        }
+        preparePacket(data, damage && !delay);
     }
-    if (!packet)
-        preparePacket(data);
     ssize_t n = write(fd, packet + sent, min(packetSize - sent, 65536));
     if (n < 0 && (errno == EAGAIN || errno == EINTR))
         return;
@@ -391,8 +446,7 @@ sixelUpdate(ScreenPtr screen, shadowBufPtr buf)
         pending.x2 = max(pending.x2, box->x2);
         pending.y2 = max(pending.y2, box->y2);
     }
-    if (!SetNotifyFd(tty, drainOutput, X_NOTIFY_WRITE, screen))
-        FatalError("Could not monitor terminal output\n");
+    watchOutput(screen);
 }
 
 static CreateScreenResourcesProcPtr createResources;

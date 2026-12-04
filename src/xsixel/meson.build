@@ -5,6 +5,7 @@ xsixel_server = executable(
         'InitOutput.c',
         'sixel.c',
         'present.c',
+        'pacing.c',
         '../../mi/miinitext.c',
         '../stubs/ddxBeforeReset.c',
     ],

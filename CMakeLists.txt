@@ -219,6 +219,11 @@ if(BUILD_TESTING)
   add_executable(sixel-vt-unit tests/vt_unit.c)
   target_link_libraries(sixel-vt-unit PRIVATE sixel-vt)
   add_test(NAME vt-unit COMMAND sixel-vt-unit)
+  add_executable(sixel-xsixel-pacing-test tests/xsixel_pacing.c src/xsixel/pacing.c)
+  target_include_directories(sixel-xsixel-pacing-test PRIVATE src)
+  target_compile_features(sixel-xsixel-pacing-test PRIVATE c_std_11)
+  target_compile_options(sixel-xsixel-pacing-test PRIVATE ${sixel_warnings})
+  add_test(NAME xsixel-pacing COMMAND sixel-xsixel-pacing-test)
   add_test(NAME vt-transcripts COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vt.py"
     "$<TARGET_FILE:sixel-vt-replay>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
     "${CMAKE_CURRENT_BINARY_DIR}/vt-report.json")

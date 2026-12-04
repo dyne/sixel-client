@@ -43,6 +43,7 @@ struct st_vt {
     int utf_left;
     uint64_t sixel_bytes;
     pointer_message *pointer;
+    int frame_acks, frame_decoded;
     st_vt_resize_state resize_state;
     int resize_rows, resize_columns;
     st_sixel_rect dirty;
@@ -333,7 +334,12 @@ static void csi(st_vt *t, int final)
     cursor *p = &t->active->pen;
     int n = t->params[0], first = n ? n : 1;
     if (t->invalid) return;
-    if (t->prefix == '?' && t->intermediate == '$' && final == 'p') {
+    if (t->prefix == '=' && !t->intermediate && final == 'n') {
+        if (t->frame_acks && t->frame_decoded && !t->count && n > 0 && n <= 999999) {
+            t->frame_decoded = 0;
+            reply(t, "\033[=%dn", n, 0);
+        }
+    } else if (t->prefix == '?' && t->intermediate == '$' && final == 'p') {
         for (int i = 0; i <= t->count; ++i) {
             int v = mode_value(t, t->params[i]);
             reply(t, "\033[?%d;%d$y", t->params[i], v < 0 ? 0 : v ? 1 : 2);
@@ -454,6 +460,11 @@ static int pointer_parameters(const st_vt *t)
            x < width && y < height;
 }
 
+void st_vt_enable_xsixel_frame_acks(st_vt *t)
+{
+    t->frame_acks = 1;
+}
+
 void st_vt_enable_xsixel_resize(st_vt *t)
 {
     t->resize_state = ST_VT_RESIZE_PROBE;
@@ -528,6 +539,7 @@ static void finish_sixel(st_vt *t, screen *s)
         return;
     }
     t->last_error = st_sixel_finish(s->sixel);
+    t->frame_decoded = !t->last_error;
     if (!t->last_error && t->resize_state == ST_VT_RESIZE_REDRAW) {
         st_sixel_image image;
         if (st_sixel_last_image(s->sixel, &image) && image.row == 0 && image.column == 0 &&
@@ -576,6 +588,7 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
                     t->parser = GROUND;
                 }
                 else if (c == 'q' && !t->prefix && !t->intermediate && !t->invalid) {
+                    t->frame_decoded = 0;
                     t->sixel_error = st_sixel_begin(s->sixel, t->params[0], t->params[1], t->params[2]);
                     if (t->sixel_error) t->last_error = t->sixel_error;
                     t->parser = SIXEL;

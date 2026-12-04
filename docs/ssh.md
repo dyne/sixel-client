@@ -133,6 +133,12 @@ and pointer coordinates together after it receives a complete frame at the new
 size. The resolution stays aligned to whole cells, within 2048 × 1024 pixels.
 With a server that lacks live resize, the client scales the initial canvas.
 
+Xsixel caps desktop updates at 30 per second and combines changed rectangles
+between updates. In managed sessions, sixel-client acknowledges each update
+after decoding it. If two updates are still in flight, Xsixel waits for
+feedback and slows toward 15 updates per second. It can go lower when delivery
+is slower and gradually speeds up when acknowledgements keep up again.
+
 On Windows and Linux, managed sessions enable Xsixel's `-localcursor` option.
 The client moves the pointer locally and forwards motion, clicks and scrolling
 to X11. Xsixel sends cursor shapes and hotspots separately when they change.

@@ -203,7 +203,10 @@ st_window *st_window_create(int width,int height,const char *font,st_vt_output o
         SDL_SetError("Could not allocate Xsixel cursor state");
         goto fail;
     }
-    if(xsixel)st_vt_enable_xsixel_resize(w->vt);
+    if(xsixel){
+        st_vt_enable_xsixel_resize(w->vt);
+        st_vt_enable_xsixel_frame_acks(w->vt);
+    }
     if(!SDL_StartTextInput(w->window))goto fail;
     return w;
 fail:
