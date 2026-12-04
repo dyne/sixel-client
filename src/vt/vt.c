@@ -10,7 +10,14 @@
 
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
 #define MAX(a,b) ((a) > (b) ? (a) : (b))
-enum { GROUND, ESCAPE, CSI, DCS, SIXEL, SIXEL_ESC, STRING, STRING_ESC, CHARSET };
+enum { GROUND, ESCAPE, CSI, DCS, SIXEL, SIXEL_ESC, STRING, STRING_ESC, CHARSET, POINTER, POINTER_ESC };
+enum { MAX_POINTER_SIZE = 128 };
+typedef struct {
+    st_vt_pointer_handler handler;
+    void *user;
+    size_t digits;
+    uint32_t pixels[MAX_POINTER_SIZE * MAX_POINTER_SIZE];
+} pointer_message;
 typedef struct {
     int row, column, wrap;
     uint32_t fg, bg;
@@ -35,6 +42,7 @@ struct st_vt {
     uint32_t utf_value, utf_min;
     int utf_left;
     uint64_t sixel_bytes;
+    pointer_message *pointer;
     st_sixel_rect dirty;
 };
 
@@ -154,7 +162,18 @@ void st_vt_destroy(st_vt *t)
 {
     if (!t) return;
     for (int i = 0; i < 2; ++i) { st_sixel_destroy(t->screens[i].sixel); free(t->screens[i].cells); }
+    free(t->pointer);
     free(t);
+}
+
+int st_vt_set_pointer_handler(st_vt *t, st_vt_pointer_handler handler, void *user)
+{
+    if (!t || !handler || t->pointer) return ST_SIXEL_INVALID;
+    t->pointer = malloc(sizeof(*t->pointer));
+    if (!t->pointer) return ST_SIXEL_NOMEM;
+    t->pointer->handler = handler;
+    t->pointer->user = user;
+    return ST_SIXEL_OK;
 }
 int st_vt_resize(st_vt *t, int rows, int cols, int cw, int ch)
 {
@@ -382,7 +401,7 @@ static void parameter(st_vt *t, unsigned char c)
         *p = *p > (INT_MAX - (c - '0')) / 10 ? INT_MAX : *p * 10 + c - '0';
     } else if (c == ';' && !t->intermediate) {
         if (t->count < 31) ++t->count; else t->invalid = 1;
-    } else if ((c == '?' || c == '>') && !t->count && !t->params[0] && !t->prefix) t->prefix = c;
+    } else if ((c == '?' || c == '>' || c == '=') && !t->count && !t->params[0] && !t->prefix) t->prefix = c;
     else if (c >= 0x20 && c <= 0x2f && !t->intermediate) t->intermediate = c;
     else t->invalid = 1;
 }
@@ -420,6 +439,42 @@ static void ground(st_vt *t, unsigned char c)
         t->string_bel = c == 0x9d; t->parser = STRING;
     } else if (c != 0x9c) put_char(t, 0xfffd);
 }
+/* Xsixel's private DCS is =1;width;height;hotX;hotYp followed by ARGB hex. */
+static int pointer_parameters(const st_vt *t)
+{
+    if (!t->pointer || t->prefix != '=' || t->intermediate || t->invalid ||
+        t->count != 4 || t->params[0] != 1)
+        return 0;
+    int width = t->params[1], height = t->params[2], x = t->params[3], y = t->params[4];
+    if (!width && !height)
+        return x <= 1 && y == 0;
+    return width > 0 && width <= MAX_POINTER_SIZE && height > 0 && height <= MAX_POINTER_SIZE &&
+           x < width && y < height;
+}
+
+static void pointer_finish(st_vt *t)
+{
+    pointer_message *p = t->pointer;
+    int width = t->params[1], height = t->params[2];
+    if (p->digits == (size_t)width * height * 8)
+        p->handler(p->user, width, height, t->params[3], t->params[4], p->pixels);
+    t->parser = GROUND;
+}
+
+static void pointer_hex(st_vt *t, unsigned char c)
+{
+    pointer_message *p = t->pointer;
+    int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+    if (digit < 0 || p->digits >= (size_t)t->params[1] * t->params[2] * 8) {
+        t->parser = STRING;
+        return;
+    }
+    size_t index = p->digits / 8;
+    if (p->digits % 8 == 0) p->pixels[index] = 0;
+    p->pixels[index] = (p->pixels[index] << 4) | (unsigned)digit;
+    ++p->digits;
+}
+
 int st_vt_feed(st_vt *t, const void *bytes, size_t length)
 {
     if (!t || (!bytes && length)) return ST_SIXEL_INVALID;
@@ -456,6 +511,10 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
                     t->sixel_error = st_sixel_begin(s->sixel, t->params[0], t->params[1], t->params[2]);
                     if (t->sixel_error) t->last_error = t->sixel_error;
                     t->parser = SIXEL;
+                } else if (c == 'p' && pointer_parameters(t)) {
+                    t->pointer->digits = 0;
+                    t->string_bel = 0;
+                    t->parser = POINTER;
                 } else { t->parser = STRING; t->string_bel = 0; }
             } else parameter(t, c);
             break;
@@ -481,6 +540,15 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
                 /* Reprocess the byte as the final byte of the new escape. */
                 --i;
             }
+            break;
+        case POINTER:
+            if (c == 27) t->parser = POINTER_ESC;
+            else if (c == 0x9c) pointer_finish(t);
+            else pointer_hex(t, c);
+            break;
+        case POINTER_ESC:
+            if (c == '\\') pointer_finish(t);
+            else t->parser = c == 27 ? STRING_ESC : STRING;
             break;
         case STRING:
             if (c == 27) t->parser = STRING_ESC;

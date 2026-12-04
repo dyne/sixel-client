@@ -129,9 +129,14 @@ sessions. The authority file and upload staging are removed on exit or
 disconnect. Xsixel uses the terminal grid at connection time for its X11
 resolution. Resizing the client scales the desktop to fit and keeps its aspect
 ratio and mouse coordinates aligned. Reconnect at the desired window size to
-change the X11 resolution. The client hides its local pointer over the running
-desktop so you see the remote X11 pointer, and restores it when you leave the
-desktop area.
+change the X11 resolution.
+
+On Windows and Linux, managed sessions enable Xsixel's `-localcursor` option.
+The client moves the pointer locally and forwards motion, clicks and scrolling
+to X11. Xsixel sends cursor shapes and hotspots separately when they change.
+Hover effects and dragging redraw the affected desktop content as usual. The
+client restores its usual pointer outside the desktop area. Standalone Xsixel
+draws its own pointer unless started with `-localcursor`.
 
 Xsixel and the window manager send stderr through a separate SSH channel. CLI
 sessions write it to local stderr by default, or append it to the path
@@ -147,8 +152,9 @@ privileges to allocate a PTY. The daemon uses only the test's loopback port,
 temporary keys and private home directory.
 The test needs `xmessage` from the host's X11 utilities. It types a command into
 the remote xterm and verifies that the new X11 window paints its confirmation
-in the local SDL window after a resize. It also checks pointer alignment and
-local cursor visibility. Linux CI runs this check on x86_64 and saves
+in the local SDL window after a resize. It also checks pointer alignment,
+native cursor shape and hotspot changes, and that moving across a static
+desktop generates no SIXEL output. Linux CI runs this check on x86_64 and saves
 `xsixel-confirmation.png` in the `xsixel-ssh-evidence` artifact.
 
 ### Building Xsixel

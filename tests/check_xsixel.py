@@ -270,23 +270,75 @@ def main():
 
             local.xfixes_query_version()
 
+            def native_cursor():
+                return local.xfixes_get_cursor_image(local.screen().root)
+
             def native_cursor_visible():
-                cursor = local.xfixes_get_cursor_image(local.screen().root)
-                return any(pixel >> 24 for pixel in cursor.cursor_image)
+                return any(pixel >> 24 for pixel in native_cursor().cursor_image)
 
             initial_view = resize_view(geometry.width, geometry.height)
             point_to(initial_view, target.x, target.y)
             wait(pointer_inside_xterm, app, 'mouse position before resizing', timeout=4)
-            wait(lambda: not native_cursor_visible(), app, 'local cursor hidden over Xsixel')
+            wait(native_cursor_visible, app, 'local cursor visible over Xsixel')
+
+            # A quiet X11 window with its own cursor lets us attribute every
+            # outbound byte to the sprite rather than a hover redraw.
+            bitmap = remote_root.create_pixmap(16, 16, 1)
+            cursor_gc = bitmap.create_gc(foreground=1)
+            bitmap.fill_rectangle(cursor_gc, 0, 0, 16, 16)
+            cursor = bitmap.create_cursor(bitmap, (65535, 65535, 65535), (0, 0, 0), 3, 5)
+            overlay = remote_root.create_window(
+                0, 0, canvas.width, canvas.height, 0, remote.screen().root_depth,
+                background_pixel=0xff0000, override_redirect=True, cursor=cursor,
+                event_mask=X.ButtonPressMask | X.ButtonReleaseMask)
+            overlay.map()
+            overlay.configure(stack_mode=X.Above)
+            remote.sync()
+            center_x, center_y = local_point(initial_view, canvas.width // 2, canvas.height // 2)
+            center = 3 * (center_y * geometry.width + center_x)
+            wait(lambda: native_rgb(window, geometry.width, geometry.height, local)[center:center + 3] == b'\xff\0\0',
+                 app, 'cursor test window rendered')
+            wait(lambda: (native_cursor().xhot, native_cursor().yhot) == (3, 5), app,
+                 'remote cursor hotspot installed in the native cursor')
+            size = record.stat().st_size
+            for x, y in ((110, 150), (210, 170), (310, 190)):
+                point_to(initial_view, x, y)
+                wait(lambda: abs(remote_root.query_pointer().root_x - x) <= 1 and
+                     abs(remote_root.query_pointer().root_y - y) <= 1, app, 'remote cursor moved')
+            for button in (1, 4):
+                xtest.fake_input(local, X.ButtonPress, detail=button)
+                xtest.fake_input(local, X.ButtonRelease, detail=button)
+            local.sync()
+            mouse_events = []
+
+            def received_buttons():
+                while remote.pending_events():
+                    event = remote.next_event()
+                    if event.type in (X.ButtonPress, X.ButtonRelease):
+                        mouse_events.append((event.type, event.detail))
+                return all((kind, button) in mouse_events for button in (1, 4)
+                           for kind in (X.ButtonPress, X.ButtonRelease))
+
+            wait(received_buttons, app, 'native click and scroll reached X11')
+            assert record.stat().st_size == size, 'Pointer motion on a static screen generated terminal output'
+            print('Xsixel local cursor: native shape and hotspot, X11 input, zero output bytes on static motion',
+                  flush=True)
             xtest.fake_input(local, X.MotionNotify, x=1180, y=880)
             local.sync()
             wait(native_cursor_visible, app, 'local cursor restored outside the Xsixel window')
+            outside_cursor = native_cursor()
+            assert (outside_cursor.xhot, outside_cursor.yhot) != (3, 5)
+            overlay.destroy()
+            cursor.free()
+            cursor_gc.free()
+            bitmap.free()
+            remote.sync()
 
             view = resize_view(1050, 800)
             target = remote_root.translate_coords(xterm, 45, 50)
             point_to(view, target.x, target.y)
             wait(pointer_inside_xterm, app, 'mouse position in the enlarged Xsixel viewport', timeout=4)
-            wait(lambda: not native_cursor_visible(), app, 'local cursor hidden again after re-entry')
+            wait(native_cursor_visible, app, 'local cursor visible after re-entry')
             xtest.fake_input(local, X.ButtonPress, detail=1)
             xtest.fake_input(local, X.ButtonRelease, detail=1)
             local.sync()

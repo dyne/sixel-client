@@ -13,8 +13,54 @@ static void feed(st_vt *t,const char *s) { CHECK(st_vt_feed(t,s,strlen(s))==0); 
 static st_vt_state state(st_vt *t) { st_vt_state s;st_vt_get_state(t,&s);return s; }
 static void expect(sink *s,const char *v) { CHECK(s->length==strlen(v));CHECK(!memcmp(s->bytes,v,s->length));s->length=0;s->bytes[0]=0; }
 static uint32_t cp(st_vt *t,int row,int col) { return st_vt_cell_at(t,row,col)->codepoint; }
+
+typedef struct {
+    int calls, width, height, x, y;
+    uint32_t pixels[2];
+} pointer_capture;
+
+static void capture_pointer(void *user, int width, int height, int x, int y, const uint32_t *pixels)
+{
+    pointer_capture *capture = user;
+    ++capture->calls;
+    capture->width = width;
+    capture->height = height;
+    capture->x = x;
+    capture->y = y;
+    CHECK(width * height <= 2);
+    if (width && height)
+        memcpy(capture->pixels, pixels, (size_t)width * height * sizeof(*pixels));
+}
+
+static void pointer_packets(void)
+{
+    sink out = {0};
+    st_vt *t = create(&out);
+    pointer_capture cursor = {0};
+    CHECK(!st_vt_set_pointer_handler(t, capture_pointer, &cursor));
+    feed(t, "\033P=1;2;1;1;0p80ff");
+    feed(t, "000000000000\033");
+    CHECK(cursor.calls == 0);
+    feed(t, "\\");
+    CHECK(cursor.calls == 1 && cursor.width == 2 && cursor.height == 1 && cursor.x == 1 && cursor.y == 0);
+    CHECK(cursor.pixels[0] == 0x80ff0000 && cursor.pixels[1] == 0);
+    feed(t, "\033P=1;129;1;0;0p00000000\033\\"
+            "\033P=1;1;1;1;0p00000000\033\\"
+            "\033P=1;1;1;0;0pfffffffg\033\\"
+            "\033P=1;1;1;0;0p00000000a\033\\"
+            "\033P=1;1;1;0;0p00\033\\"
+            "\033P=1;1;1;0;0p00000000\030");
+    CHECK(cursor.calls == 1);
+    feed(t, "\033P=1;0;0;0;0p\033\\");
+    CHECK(cursor.calls == 2 && cursor.width == 0 && cursor.height == 0 && cursor.x == 0);
+    feed(t, "\033P=1;0;0;1;0p\033\\Z");
+    CHECK(cursor.calls == 3 && cursor.x == 1 && cp(t, 0, 0) == 'Z');
+    st_vt_destroy(t);
+}
+
 int main(void)
 {
+    pointer_packets();
     sink out={0};st_vt *t=create(&out);
     feed(t,"12345678");CHECK(state(t).wrap_pending);CHECK(state(t).row==0);
     feed(t,"X");CHECK(state(t).row==1);CHECK(cp(t,1,0)=='X');

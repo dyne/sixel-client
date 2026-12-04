@@ -33,8 +33,13 @@ printf 'ffff 0000 0000 0012 4d49542d4d414749432d434f4f4b49452d31 0010 %s\n' "$co
     xauth -q -f "$XAUTHORITY" nmerge -
 
 # Give the background server the SSH PTY stdin so device replies and input reach it.
+xsixel="$dir/upload/session-Xsixel"
+set -- -auth "$XAUTHORITY" -nolisten tcp -displayfd 4
+case $("$xsixel" -help 2>&1) in
+    *'-localcursor '*) set -- "$@" -localcursor ;;
+esac
 exec 3<&0
-"$dir/upload/session-Xsixel" -auth "$XAUTHORITY" -nolisten tcp -displayfd 4 <&3 3<&- 4>"$dir/display" &
+"$xsixel" "$@" <&3 3<&- 4>"$dir/display" &
 server=$!
 exec 3<&-
 
