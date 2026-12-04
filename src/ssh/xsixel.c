@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "xsixel.h"
+#include "session.h"
 #include "incbin.h"
 #include "xsixel-prepare.h"
 #include "xsixel-start.h"
@@ -29,13 +30,25 @@ struct st_xsixel {
     char reply[64];
     size_t received, control_sent;
     char path[sizeof(DIRECTORY_TEMPLATE UPLOAD_SUFFIX)];
-    char command[sizeof(start_script) + sizeof(DIRECTORY_TEMPLATE)];
+    const char *manager;
+    char prepare[sizeof(prepare_script) + ST_XSIXEL_MANAGER_CAPACITY];
+    char command[sizeof(start_script) + sizeof(DIRECTORY_TEMPLATE) + ST_XSIXEL_MANAGER_CAPACITY];
     char error[128];
 };
 
-st_xsixel *st_xsixel_create(void)
+st_xsixel *st_xsixel_create(const char *manager)
 {
-    return calloc(1, sizeof(st_xsixel));
+    st_xsixel *x = calloc(1, sizeof(*x));
+    if (!x) return NULL;
+    x->manager = manager && *manager ? manager : "wmaker";
+    /* The session accepts only ASCII executable names without shell metacharacters. */
+    snprintf(x->prepare, sizeof(x->prepare), "%s%s", prepare_script, x->manager);
+    return x;
+}
+
+const char *st_xsixel_architecture(size_t index)
+{
+    return index < sizeof(payloads) / sizeof(payloads[0]) ? payloads[index].arch : NULL;
 }
 
 void st_xsixel_destroy(st_xsixel *x)
@@ -104,6 +117,10 @@ static int read_directory(st_xsixel *x)
     static const char suffix_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     int rc = read_reply(x);
     if (rc) return rc;
+    if (!strcmp(x->reply, "missing-manager")) {
+        snprintf(x->error, sizeof(x->error), "Xsixel requires %s on the SSH host", x->manager);
+        return -1;
+    }
     if (!strncmp(x->reply, "missing:", 8)) {
         const char *tool = x->reply + 8;
         if (*tool && strspn(tool, suffix_chars) == strlen(tool)) {
@@ -120,8 +137,7 @@ static int read_directory(st_xsixel *x)
     const size_t directory_length = sizeof(DIRECTORY_TEMPLATE) - 1;
     memcpy(x->path, x->reply, directory_length);
     memcpy(x->path + directory_length, UPLOAD_SUFFIX, sizeof(UPLOAD_SUFFIX));
-    memcpy(x->command, start_script, sizeof(start_script) - 1);
-    memcpy(x->command + sizeof(start_script) - 1, x->reply, directory_length + 1);
+    snprintf(x->command, sizeof(x->command), "%s%s %s", start_script, x->reply, x->manager);
     return 0;
 }
 
@@ -148,7 +164,7 @@ int st_xsixel_step(st_xsixel *x, LIBSSH2_SESSION *session)
         rc = x->lease ? 0 : libssh2_session_last_errno(session);
         break;
     case PREPARE_EXEC:
-        rc = libssh2_channel_exec(x->lease, prepare_script);
+        rc = libssh2_channel_exec(x->lease, x->prepare);
         break;
     case PREPARE_ARCH:
         rc = read_reply(x);

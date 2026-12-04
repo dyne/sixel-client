@@ -188,8 +188,11 @@ cp -- "$source_root/README.md" "$source_root/docs/linux-delivery.md" "$stage/"
 tar -czf "$output/sixel-client-linux-$arch.tar.gz" -C "$work" sixel-client
 
 if [[ $arch == x86_64 && ${SIXEL_TEST_XSIXEL:-0} == 1 ]]; then
-    xsixel_binary="$work/xsixel/Xsixel"
-    bash "$source_root/tools/build-xsixel.sh" "$CC" "$xsixel_binary"
+    xsixel_binaries=${SIXEL_XSIXEL_TEST_BINARIES:-}
+    if [[ -z $xsixel_binaries ]]; then
+        xsixel_binaries="$work/xsixel/Xsixel"
+        bash "$source_root/tools/build-xsixel.sh" "$CC" "$xsixel_binaries"
+    fi
 
     zstd_name=zstd-1.5.7
     zstd_archive="$download_dir/$zstd_name.tar.gz"
@@ -208,7 +211,7 @@ if [[ $arch == x86_64 && ${SIXEL_TEST_XSIXEL:-0} == 1 ]]; then
     cmake -S "$source_root" -B "$work/xsixel-client" "${cmake_sdk[@]}" \
         -DSIXEL_STATIC_LINUX=ON "-DSIXEL_BUILD_VERSION=$version" \
         -DBUILD_TESTING=ON -DSIXEL_DESKTOP_TESTS=ON -DSIXEL_SSH_TESTS=ON \
-        "-DSIXEL_XSIXEL_BINARIES=$xsixel_binary" "-Dzstd_DIR=$zstd_prefix/lib/cmake/zstd"
+        "-DSIXEL_XSIXEL_BINARIES=$xsixel_binaries" "-Dzstd_DIR=$zstd_prefix/lib/cmake/zstd"
     cmake --build "$work/xsixel-client" --target sixel-client --parallel "$jobs"
     ctest --test-dir "$work/xsixel-client" --no-tests=error -R '^ssh-xsixel$' --verbose
 fi

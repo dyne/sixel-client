@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$Version,
     [switch]$Fixture,
-    [string]$Receipt
+    [string]$Receipt,
+    [string[]]$XsixelArchitectures
 )
 
 $ErrorActionPreference = 'Stop'
@@ -159,7 +160,7 @@ Invoke-Setup $Installer "/SP- $silent /LOG=""$installLog"""
 Assert-Registration $Version $defaultPath
 Push-Location $work
 try {
-    & (Join-Path $PSScriptRoot 'check_windows_package.ps1') $defaultPath $Version
+    & (Join-Path $PSScriptRoot 'check_windows_package.ps1') $defaultPath $Version $XsixelArchitectures
 } finally {
     Pop-Location
 }

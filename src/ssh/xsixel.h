@@ -3,11 +3,13 @@
 #define ST_SSH_XSIXEL_H
 
 #include <libssh2.h>
+#include <stddef.h>
 
 typedef struct st_xsixel st_xsixel;
 typedef void (*st_xsixel_log)(void *, const void *, size_t);
 
-st_xsixel *st_xsixel_create(void);
+st_xsixel *st_xsixel_create(const char *manager);
+const char *st_xsixel_architecture(size_t index);
 void st_xsixel_destroy(st_xsixel *xsixel);
 const char *st_xsixel_error(const st_xsixel *xsixel);
 const char *st_xsixel_command(const st_xsixel *xsixel);

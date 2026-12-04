@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 param(
     [Parameter(Mandatory)][string]$Package,
-    [Parameter(Mandatory)][string]$Version
+    [Parameter(Mandatory)][string]$Version,
+    [string[]]$XsixelArchitectures
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,12 @@ $client = Join-Path $Package 'bin/sixel-client.exe'
 $font = Join-Path $Package 'share/sixel-client/fonts/DejaVuSansMono.ttf'
 if (-not (Test-Path -LiteralPath $font -PathType Leaf)) { throw 'Packaged font is missing' }
 if ((& $client --version) -cne "sixel-client $Version") { throw 'Wrong version in installed Windows client' }
+if ($XsixelArchitectures.Count) {
+    $embedded = @(& $client --xsixel-architectures)
+    if (($embedded -join ',') -cne ($XsixelArchitectures -join ',')) {
+        throw "Unexpected Windows Xsixel payloads: $embedded"
+    }
+}
 
 $replay = Join-Path $env:RUNNER_TEMP 'windows replay.bin'
 $replies = Join-Path $env:RUNNER_TEMP 'windows replies.bin'
@@ -41,9 +48,11 @@ try {
     $port = $listener.LocalEndpoint.Port
     $accepted = $listener.AcceptTcpClientAsync()
     # The loopback peer only exchanges SSH identification. No authentication is attempted.
-    $app = Start-Process -FilePath $client -NoNewWindow -PassThru -ArgumentList @(
+    $sshArguments = @(
         'ci@127.0.0.1', '--port', $port, '--identity', 'unused', '--known-hosts', 'unused'
     )
+    if ($XsixelArchitectures.Count) { $sshArguments += '--xsixel', '--window-manager', 'wmaker' }
+    $app = Start-Process -FilePath $client -NoNewWindow -PassThru -ArgumentList $sshArguments
     if (-not $accepted.Wait(15000)) { throw 'Windows SSH client did not connect to loopback' }
     $peer = $accepted.Result
     try {

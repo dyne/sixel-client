@@ -24,6 +24,9 @@ RGB composition with a caller-supplied glyph painter; see the
 Download the [Windows x64 installer](https://github.com/dyne/sixel-client/releases/latest/download/sixel-client-windows-x86_64-setup.exe).
 Run Setup, then open **sixel-client** from the Start Menu to connect to a host.
 Setup installs for the current user without requiring administrator access.
+Connect starts an Xsixel desktop on supported Linux hosts. Window Maker is the
+default, and the connection form accepts another installed window manager.
+See [SSH setup and remote dependencies](docs/ssh.md#embedded-xsixel).
 
 The command-line executable is under `bin` in the install directory.
 From PowerShell, using the default installation directory:

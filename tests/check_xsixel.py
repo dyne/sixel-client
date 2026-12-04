@@ -51,6 +51,9 @@ def server_config(root, port, remote_home, privileged):
     (tools / 'wmaker').write_text(
         '#!/bin/sh\nprintf "wmaker stderr fixture\\n" >&2\n'
         f'exec {shlex.quote(str(wmaker))} "$@"\n')
+    (tools / 'wmaker-test').write_text(
+        '#!/bin/sh\nprintf "custom window manager fixture\\n" >&2\n'
+        f'exec {shlex.quote(str(wmaker))} --dont-restore --no-autolaunch --static\n')
     (tools / 'uname').write_text(
         '#!/bin/sh\n'
         f'if [ "$1" = -m ] && [ -f {shlex.quote(str(root / "machine"))} ]; then\n'
@@ -302,6 +305,8 @@ def main():
                 fill(local, value)
             press(local, 'Tab')  # From the command field to the Xsixel option.
             press(local, 'space')
+            press(local, 'Tab', 'Shift_L')  # The same field now selects the window manager.
+            fill(local, 'wmaker-test')
             press(local, 'Return')
             local.sync()
             gui_terminal = wait(lambda: named_window(local, f'sixel-client | Xsixel | {getpass.getuser()}@127.0.0.1'),
@@ -312,8 +317,8 @@ def main():
             wait(lambda: gui_display.read_text().strip() if gui_display.is_file() else '',
                  gui, 'GUI Xsixel display')
             gui_log = root / 'client-data/dyne/sixel-client/xsixel.log'
-            wait(lambda: gui_log.is_file() and b'wmaker stderr fixture' in gui_log.read_bytes(),
-                 gui, 'GUI Window Maker log')
+            wait(lambda: gui_log.is_file() and b'custom window manager fixture' in gui_log.read_bytes(),
+                 gui, 'selected GUI window manager log')
             gui_staging = (gui_directory / 'upload').resolve()
             assert installed.stat().st_ino != original_inode, 'Second upload did not replace the first'
             assert (gui_staging / 'session-Xsixel').samefile(installed)
@@ -324,6 +329,12 @@ def main():
             assert installed.read_bytes() == expected
             close(local, returned)
             assert gui.wait(timeout=5) == 0
+
+            state = commands.stat().st_size
+            missing_manager = subprocess.run(command + ['--window-manager', 'wmaker-missing'], env=env,
+                                             capture_output=True, timeout=15)
+            assert missing_manager.returncode and b'Xsixel requires wmaker-missing on the SSH host' in missing_manager.stderr
+            assert not re.search(rb'^command: scp ', commands.read_bytes()[state:], re.MULTILINE)
 
             (root / 'bad-term').touch()
             failed = subprocess.run(command, env=env, capture_output=True, timeout=15)

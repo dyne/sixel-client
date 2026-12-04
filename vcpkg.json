@@ -8,8 +8,8 @@
   ],
   "features": {
     "xsixel": {
-      "description": "Enable decompression of an embedded Xsixel binary",
-      "dependencies": ["zstd"]
+      "description": "Build and decompress embedded Xsixel payloads",
+      "dependencies": [{ "name": "zstd", "features": ["tools"] }]
     }
   }
 }
