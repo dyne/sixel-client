@@ -372,6 +372,7 @@ static int connect_gui(const char *font)
         if (picked <= 0) return picked == 0 ? 0 : session_error(NULL, "Connection form: %s", SDL_GetError());
         launch_options options = {.width = 800, .height = 600, .form = &form, .ssh = {
             .host = form.host, .user = form.user, .port = atoi(form.port),
+            .compression = 1,
             .identity = form.identity_path, .known_hosts = form.known_hosts_path,
             .command = !form.xsixel && form.command[0] ? form.command : NULL,
             .xsixel = form.xsixel, .window_manager = form.xsixel ? form.window_manager : NULL
@@ -407,7 +408,7 @@ int main(int argc, char **argv)
     if (font_probe) SDL_CloseIO(font_probe);
 
     const bool gui = argc == 1;
-    launch_options options = {.width = 800, .height = 600, .ssh = {.port = 22}};
+    launch_options options = {.width = 800, .height = 600, .ssh = {.port = 22, .compression = 1}};
     const char *remote = NULL;
     char target[1024];
     for (int i = 1; i < argc; ++i) {
@@ -422,6 +423,7 @@ int main(int argc, char **argv)
             if (*end || port < 1 || port > 65535) return 2;
             options.ssh.port = (int)port;
         } else if (!strcmp(argv[i], "--compress")) options.ssh.compression = 1;
+        else if (!strcmp(argv[i], "--no-compress")) options.ssh.compression = 0;
         else if (!strcmp(argv[i], "--record-host") && i + 1 < argc) options.record = argv[++i];
         else if (!strcmp(argv[i], "--session-report") && i + 1 < argc) options.report = argv[++i];
         else if (!strcmp(argv[i], "--command") && i + 1 < argc) options.ssh.command = argv[++i];
@@ -432,7 +434,7 @@ int main(int argc, char **argv)
             if (sscanf(argv[++i], "%dx%d", &options.width, &options.height) != 2) return 2;
         } else if (argv[i][0] != '-' && !remote) remote = argv[i];
         else {
-            fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress] [--command STRING | --xsixel]]\n"
+            fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--no-compress] [--command STRING | --xsixel]]\n"
                   "Common: [--size 800x600] [--font FILE]\n"
                   "Xsixel: [--window-manager NAME] [--xsixel-log FILE]\n", stderr);
             return 2;

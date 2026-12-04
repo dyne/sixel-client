@@ -23,7 +23,7 @@ the terminal window to return to the connection form.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ./build/sixel-client alice@server.example --identity /absolute/path/id_ed25519 \
-  --known-hosts /absolute/path/known_hosts --port 2222 --compress
+  --known-hosts /absolute/path/known_hosts --port 2222
 ```
 
 Add `--command 'uname -a'` to run one remote command. This returns the remote
@@ -64,11 +64,10 @@ the VT stream. Direct CLI connections close the window at EOF. Closing a live
 terminal aborts its socket without waiting for a peer close handshake. An
 incomplete SIXEL frame at disconnect cannot stall the GUI.
 
-`--compress` enables libssh2's compression negotiation before handshake,
-as required by [its session flag API](https://libssh2.org/libssh2_session_flag.html).
-Compression is optional and depends on the server. The controlled OpenSSH test
-records both negotiated directions (`zlib@openssh.com` in the tested setup);
-without the flag both are `none`.
+The GUI and CLI request SSH compression by default, including for Xsixel
+sessions. The connection uses compression when the server supports it and
+continues uncompressed otherwise. Pass `--no-compress` to disable it on the
+command line. `--compress` remains available to enable it explicitly.
 
 For the live producer workflow, sanitized directional recordings and Linux
 delivery, see [Linux desktop over SSH](linux-workflow.md).
