@@ -127,7 +127,7 @@ def main():
 
         command = [client, f'{getpass.getuser()}@127.0.0.1', '--port', str(port),
                    '--identity', root / 'identity', '--known-hosts', known, '--xsixel',
-                   '--record-host', record, '--replies', replies, '--size', '840x624',
+                   '--record-host', record, '--replies', replies, '--size', '800x600',
                    '--xsixel-log', diagnostics]
         sshd = xvfb = app = gui = local = remote = None
         try:
@@ -239,18 +239,57 @@ def main():
                 native_rgb(window, geometry.width, geometry.height, local))
             window.set_input_focus(X.RevertToParent, X.CurrentTime)
             local.sync()
+            canvas = remote_root.get_geometry()
+
+            def resize_view(width, height):
+                window.configure(x=0, y=0, width=width, height=height)
+                local.sync()
+                assert (window.get_geometry().width, window.get_geometry().height) == (width, height)
+                if width * canvas.height > height * canvas.width:
+                    view_width, view_height = height * canvas.width // canvas.height, height
+                else:
+                    view_width, view_height = width, width * canvas.height // canvas.width
+                return width, height, (width - view_width) // 2, (height - view_height) // 2, view_width, view_height
+
+            def local_point(view, x, y):
+                _, _, left, top, width, height = view
+                return left + int(x * width / canvas.width), top + int(y * height / canvas.height)
+
+            def point_to(view, x, y):
+                _, _, left, top, width, height = view
+                position = local.screen().root.translate_coords(
+                    window, left + round(x * width / canvas.width), top + round(y * height / canvas.height))
+                xtest.fake_input(local, X.MotionNotify, x=position.x, y=position.y)
+                local.sync()
+
             target = remote_root.translate_coords(xterm, 35, 40)
-            position = local.screen().root.translate_coords(window, target.x, target.y)
-            xtest.fake_input(local, X.MotionNotify, x=position.x, y=position.y)
-            xtest.fake_input(local, X.ButtonPress, detail=1)
-            xtest.fake_input(local, X.ButtonRelease, detail=1)
-            local.sync()
 
             def pointer_inside_xterm():
                 pointer = remote_root.query_pointer()
                 return abs(pointer.root_x - target.x) <= 1 and abs(pointer.root_y - target.y) <= 1
 
-            wait(pointer_inside_xterm, app, 'mouse position through SIXEL terminal', timeout=4)
+            local.xfixes_query_version()
+
+            def native_cursor_visible():
+                cursor = local.xfixes_get_cursor_image(local.screen().root)
+                return any(pixel >> 24 for pixel in cursor.cursor_image)
+
+            initial_view = resize_view(geometry.width, geometry.height)
+            point_to(initial_view, target.x, target.y)
+            wait(pointer_inside_xterm, app, 'mouse position before resizing', timeout=4)
+            wait(lambda: not native_cursor_visible(), app, 'local cursor hidden over Xsixel')
+            xtest.fake_input(local, X.MotionNotify, x=1180, y=880)
+            local.sync()
+            wait(native_cursor_visible, app, 'local cursor restored outside the Xsixel window')
+
+            view = resize_view(1050, 800)
+            target = remote_root.translate_coords(xterm, 45, 50)
+            point_to(view, target.x, target.y)
+            wait(pointer_inside_xterm, app, 'mouse position in the enlarged Xsixel viewport', timeout=4)
+            wait(lambda: not native_cursor_visible(), app, 'local cursor hidden again after re-entry')
+            xtest.fake_input(local, X.ButtonPress, detail=1)
+            xtest.fake_input(local, X.ButtonRelease, detail=1)
+            local.sync()
 
             def send_keys(keys):
                 for key in keys:
@@ -261,7 +300,9 @@ def main():
             # Start a new X11 client from the remote xterm through the SDL keyboard path.
             confirmation = 'XsixelProbe'
             probe_command = f'xmessage -center -timeout 10 -bg green -title {confirmation} Xsixel-ready'
-            before = native_rgb(window, geometry.width, geometry.height, local)
+            patch_start = record.stat().st_size
+            width, height = view[:2]
+            before = native_rgb(window, width, height, local)
             send_keys([*probe_command, 'Return'])
             find_probe = lambda: managed_window(lambda candidate: candidate.get_wm_name() == confirmation)
             probe = wait(find_probe, app, 'remote X11 confirmation window')
@@ -270,21 +311,29 @@ def main():
 
             def confirmation_pixels():
                 # The exact X client rectangle must show new green pixels on the outer SDL window.
-                pixels = native_rgb(window, geometry.width, geometry.height, local)
+                pixels = native_rgb(window, width, height, local)
                 green = b'\x00\xff\x00' * 8
-                left, right = max(0, origin.x), min(geometry.width, origin.x + probe_geometry.width)
-                for y in range(max(0, origin.y), min(geometry.height, origin.y + probe_geometry.height)):
-                    start, end = (y * geometry.width + left) * 3, (y * geometry.width + right) * 3
+                left, top = local_point(view, origin.x, origin.y)
+                right, bottom = local_point(view, origin.x + probe_geometry.width, origin.y + probe_geometry.height)
+                for y in range(max(0, top), min(height, bottom)):
+                    start, end = (y * width + max(0, left)) * 3, (y * width + min(width, right)) * 3
                     match = pixels[start:end].find(green)
                     if match >= 0 and match % 3 == 0 and before[start + match:start + match + len(green)] != green:
                         return pixels
 
             proof = wait(confirmation_pixels, app, 'Xsixel-ready pixels rendered by sixel-client')
-            png(evidence / 'xsixel-confirmation.png', geometry.width, geometry.height, proof)
+            png(evidence / 'xsixel-confirmation.png', width, height, proof)
+            assert proof[:width * 3] == b'\0' * (width * 3), 'Expected a clear letterbox above the scaled desktop'
+            assert b'\x1b[?80l' in record.read_bytes()[patch_start:], 'Expected a positioned SIXEL update'
             print('Xsixel confirmation: remote xmessage ran on the new DISPLAY and painted in the SIXEL window',
                   flush=True)
             wait(lambda: not find_probe(), app, 'xmessage exit', timeout=12)
-            xtest.fake_input(local, X.MotionNotify, x=position.x, y=position.y)
+            view = resize_view(630, 468)
+            target = remote_root.translate_coords(xterm, 55, 60)
+            point_to(view, target.x, target.y)
+            wait(pointer_inside_xterm, app, 'mouse position in the smaller Xsixel viewport', timeout=4)
+            root_size = remote_root.get_geometry()
+            assert (root_size.width, root_size.height) == (canvas.width, canvas.height)
             xtest.fake_input(local, X.ButtonPress, detail=1)
             xtest.fake_input(local, X.ButtonRelease, detail=1)
             local.sync()

@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { MAX_SIXEL_WIDTH = 2048, MAX_SIXEL_HEIGHT = 1024 };
+
 struct st_window {
     SDL_Window *window;
     SDL_Renderer *renderer;
@@ -15,6 +17,9 @@ struct st_window {
     uint8_t *rgb;
     st_window_stats stats;
     SDL_Rect dirty;
+    SDL_FRect viewport;
+    bool xsixel, local_cursor_hidden, texture_ready;
+    unsigned pressed_buttons;
     bool redraw, cursor_on, failed;
     float wheel_remainder;
 };
@@ -65,8 +70,21 @@ bool st_window_recreate(st_window *w)
     if(!SDL_SetTextureScaleMode(texture,SDL_SCALEMODE_NEAREST)||!SDL_SetTextureBlendMode(texture,SDL_BLENDMODE_NONE)){
         SDL_DestroyTexture(texture);return false;
     }
-    SDL_DestroyTexture(w->texture);w->texture=texture;++w->stats.texture_recreations;full(w);return true;
+    SDL_DestroyTexture(w->texture);w->texture=texture;w->texture_ready=false;
+    ++w->stats.texture_recreations;full(w);return true;
 }
+
+static SDL_FRect fit_viewport(int width, int height, int canvas_width, int canvas_height)
+{
+    int fitted_width = width, fitted_height = height;
+    if ((int64_t)width * canvas_height > (int64_t)height * canvas_width)
+        fitted_width = SDL_max(1, (int)((int64_t)height * canvas_width / canvas_height));
+    else
+        fitted_height = SDL_max(1, (int)((int64_t)width * canvas_height / canvas_width));
+    return (SDL_FRect){(width - fitted_width) / 2, (height - fitted_height) / 2,
+                       fitted_width, fitted_height};
+}
+
 static bool geometry(st_window *w,bool unavailable)
 {
     int width,height,cw,ch;
@@ -75,7 +93,18 @@ static bool geometry(st_window *w,bool unavailable)
         if(!w->vt)return SDL_SetError("Initial window has no drawable");
         w->stats.presentation_suspended=1;return true;
     }
-    if(width<0||height<0||width>8192||height>8192)return SDL_SetError("Drawable outside supported range");
+    if(width<0||height<0)return SDL_SetError("Drawable outside supported range");
+    if(w->xsixel && w->vt){
+        /* Resizing or moving across monitors changes only presentation. Keep
+         * the PTY, cell metrics, SIXEL anchors and decoded pixels fixed. */
+        w->viewport = fit_viewport(width, height, w->stats.width, w->stats.height);
+        SDL_GetWindowSize(w->window,&w->stats.window_width,&w->stats.window_height);
+        w->stats.pixel_density=SDL_GetWindowPixelDensity(w->window);
+        w->stats.presentation_suspended=0;
+        w->redraw=true;
+        return true;
+    }
+    if(width>8192||height>8192)return SDL_SetError("Drawable outside supported range");
     float scale=SDL_GetWindowDisplayScale(w->window);if(scale<=0)return false;
     if(width==w->stats.width&&height==w->stats.height&&scale==w->stats.display_scale){
         bool resume=w->stats.presentation_suspended!=0;w->stats.presentation_suspended=0;
@@ -86,6 +115,12 @@ static bool geometry(st_window *w,bool unavailable)
     TTF_SetFontStyle(w->font,TTF_STYLE_NORMAL);
     if(!TTF_SetFontSize(w->font,10.5f*scale)||!TTF_GetStringSize(w->font,"M",1,&cw,&ch))return false;
     if(cw<1||ch<1||cw>128||ch>128)return SDL_SetError("Font cell outside supported range");
+    int drawable_width = width, drawable_height = height;
+    if (w->xsixel && (width > MAX_SIXEL_WIDTH || height > MAX_SIXEL_HEIGHT)) {
+        SDL_FRect canvas = fit_viewport(MAX_SIXEL_WIDTH, MAX_SIXEL_HEIGHT, width, height);
+        width = (int)canvas.w;
+        height = (int)canvas.h;
+    }
     int cols=width/cw,rows=height/ch;
     if(cols<1||rows<1){
         /* Transient native resizes can bypass window-manager minimum hints.
@@ -94,6 +129,11 @@ static bool geometry(st_window *w,bool unavailable)
         if(!w->vt)return SDL_SetError("Initial window is smaller than one text cell");
         if(!TTF_SetFontSize(w->font,old_size))return false;
         TTF_SetFontStyle(w->font,old_style);w->stats.presentation_suspended=1;return true;
+    }
+    if (w->xsixel) {
+        width = cols * cw;
+        height = rows * ch;
+        w->viewport = fit_viewport(drawable_width, drawable_height, width, height);
     }
     Uint8 *rgb=calloc((size_t)width*height,3);if(!rgb)return SDL_SetError("Framebuffer allocation failed");
     st_sixel_config config={rows,cols,cw,ch,256,0,0,0};
@@ -108,16 +148,18 @@ static bool geometry(st_window *w,bool unavailable)
     w->stats.presentation_suspended=0;
     w->dirty=(SDL_Rect){0};return st_window_recreate(w);
 }
-st_window *st_window_create(int width,int height,const char *font,st_vt_output output,void *user)
+st_window *st_window_create(int width,int height,const char *font,st_vt_output output,void *user,bool xsixel)
 {
     st_window *w=calloc(1,sizeof(*w));if(!w)return NULL;
+    w->xsixel=xsixel;
     w->cursor_on=true;
     w->window=SDL_CreateWindow("sixel-client",width,height,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if(!w->window)goto fail;
     w->renderer=SDL_CreateRenderer(w->window,NULL);if(!w->renderer)goto fail;
     w->font=TTF_OpenFont(font,10.5f);if(!w->font)goto fail;
     if(!geometry(w,false))goto fail;
-    st_sixel_config cfg={w->stats.rows,w->stats.columns,w->stats.cell_width,w->stats.cell_height,256,2048,1024,128u*1024u*1024u};
+    st_sixel_config cfg={w->stats.rows,w->stats.columns,w->stats.cell_width,w->stats.cell_height,
+                         256,MAX_SIXEL_WIDTH,MAX_SIXEL_HEIGHT,128u*1024u*1024u};
     w->vt=st_vt_create(&cfg,output,user);if(!w->vt)goto fail;
     if(!SDL_StartTextInput(w->window))goto fail;
     return w;
@@ -127,6 +169,7 @@ fail:
 void st_window_destroy(st_window *w)
 {
     if(!w)return;
+    if(w->local_cursor_hidden)SDL_ShowCursor();
     st_vt_destroy(w->vt);free(w->rgb);TTF_CloseFont(w->font);
     SDL_DestroyTexture(w->texture);SDL_DestroyRenderer(w->renderer);SDL_DestroyWindow(w->window);free(w);
 }
@@ -139,6 +182,56 @@ static unsigned modifiers(SDL_Keymod mod)
 {
     return ((mod&SDL_KMOD_SHIFT)?ST_VT_SHIFT:0)|((mod&SDL_KMOD_ALT)?ST_VT_ALT:0)|((mod&SDL_KMOD_CTRL)?ST_VT_CTRL:0);
 }
+
+static bool over_desktop(const st_window *w, float x, float y)
+{
+    return x >= w->viewport.x && y >= w->viewport.y &&
+           x < w->viewport.x + w->viewport.w && y < w->viewport.y + w->viewport.h;
+}
+
+static void forward_mouse(st_window *w, int action, int button, float x, float y)
+{
+    unsigned mod = modifiers(SDL_GetModState());
+    if (!w->xsixel) {
+        st_vt_mouse(w->vt, action, button, mod,
+                    (int)floorf(x) - w->stats.origin_x, (int)floorf(y) - w->stats.origin_y);
+        return;
+    }
+    unsigned mask = 1u << button;
+    bool held = (w->pressed_buttons & mask) != 0;
+    if (action == ST_VT_RELEASE && !held) return;
+    if (!over_desktop(w, x, y) && !(held && (action == ST_VT_MOTION || action == ST_VT_RELEASE)))
+        return;
+    /* A drag that leaves the desktop still reaches its edge and releases. */
+    if (action == ST_VT_MOTION && !held) button = 3;
+    float canvas_x = (x - w->viewport.x) * w->stats.width / w->viewport.w;
+    float canvas_y = (y - w->viewport.y) * w->stats.height / w->viewport.h;
+    int px = (int)SDL_clamp(canvas_x, 0.f, (float)(w->stats.width - 1));
+    int py = (int)SDL_clamp(canvas_y, 0.f, (float)(w->stats.height - 1));
+    if (st_vt_mouse(w->vt, action, button, mod, px, py) && action == ST_VT_PRESS)
+        w->pressed_buttons |= mask;
+    if (action == ST_VT_RELEASE) w->pressed_buttons &= ~mask;
+}
+
+static bool update_local_cursor(st_window *w)
+{
+    bool hide = false;
+    if (!w->stats.presentation_suspended && SDL_GetMouseFocus() == w->window) {
+        st_vt_state state;
+        st_vt_get_state(w->vt, &state);
+        if (state.mouse_tracking) {
+            float x, y;
+            SDL_GetMouseState(&x, &y);
+            if (!SDL_RenderCoordinatesFromWindow(w->renderer, x, y, &x, &y)) return false;
+            hide = over_desktop(w, x, y);
+        }
+    }
+    if (hide == w->local_cursor_hidden) return true;
+    if (!(hide ? SDL_HideCursor() : SDL_ShowCursor())) return false;
+    w->local_cursor_hidden = hide;
+    return true;
+}
+
 bool st_window_event(st_window *w,SDL_Event *e)
 {
     if(!w||!e)return false;
@@ -175,13 +268,13 @@ bool st_window_event(st_window *w,SDL_Event *e)
     }
     case SDL_EVENT_MOUSE_MOTION:{
         int button=e->motion.state&SDL_BUTTON_LMASK?0:e->motion.state&SDL_BUTTON_MMASK?1:e->motion.state&SDL_BUTTON_RMASK?2:3;
-        st_vt_mouse(w->vt,ST_VT_MOTION,button,modifiers(SDL_GetModState()),(int)floorf(e->motion.x)-w->stats.origin_x,(int)floorf(e->motion.y)-w->stats.origin_y);break;
+        forward_mouse(w,ST_VT_MOTION,button,e->motion.x,e->motion.y);break;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:case SDL_EVENT_MOUSE_BUTTON_UP:{
         int button=e->button.button==SDL_BUTTON_LEFT?0:e->button.button==SDL_BUTTON_MIDDLE?1:e->button.button==SDL_BUTTON_RIGHT?2:3;
         if(button==3)break;
-        st_vt_mouse(w->vt,e->type==SDL_EVENT_MOUSE_BUTTON_DOWN?ST_VT_PRESS:ST_VT_RELEASE,button,modifiers(SDL_GetModState()),
-                    (int)floorf(e->button.x)-w->stats.origin_x,(int)floorf(e->button.y)-w->stats.origin_y);break;
+        forward_mouse(w,e->type==SDL_EVENT_MOUSE_BUTTON_DOWN?ST_VT_PRESS:ST_VT_RELEASE,
+                      button,e->button.x,e->button.y);break;
     }
     case SDL_EVENT_MOUSE_WHEEL:{
         float dy=e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e->wheel.y:e->wheel.y;
@@ -190,8 +283,8 @@ bool st_window_event(st_window *w,SDL_Event *e)
         int steps=(int)fminf(fabsf(w->wheel_remainder),100.0f);
         int up=w->wheel_remainder>0;
         w->wheel_remainder+=(up?-1.0f:1.0f)*steps;
-        for(int i=0;i<steps;++i)st_vt_mouse(w->vt,up?ST_VT_WHEEL_UP:ST_VT_WHEEL_DOWN,3,modifiers(SDL_GetModState()),
-            (int)floorf(e->wheel.mouse_x)-w->stats.origin_x,(int)floorf(e->wheel.mouse_y)-w->stats.origin_y);
+        for(int i=0;i<steps;++i)forward_mouse(w,up?ST_VT_WHEEL_UP:ST_VT_WHEEL_DOWN,3,
+                                             e->wheel.mouse_x,e->wheel.mouse_y);
         break;
     }
     }
@@ -209,14 +302,25 @@ static bool compose(st_window *w)
     }
     return true;
 }
+static bool render_texture(st_window *w)
+{
+    return SDL_SetRenderDrawColor(w->renderer,0,0,0,255) && SDL_RenderClear(w->renderer) &&
+           SDL_RenderTexture(w->renderer,w->texture,NULL,w->xsixel ? &w->viewport : NULL);
+}
+
 bool st_window_present(st_window *w)
 {
+    if(w->xsixel && !update_local_cursor(w))return false;
     /* Do not consume pending VT damage while the native drawable is unusable. */
     if(w->stats.presentation_suspended)return true;
+    /* Leave the preceding desktop frame visible until the next complete
+     * rectangle arrives. Incomplete SIXEL bands can flash their background. */
+    bool incomplete=w->xsixel && st_vt_sixel_in_progress(w->vt);
     st_sixel_rect dirty;
-    if(st_vt_take_damage(w->vt,&dirty))mark(w,(SDL_Rect){dirty.x+w->stats.origin_x,dirty.y+w->stats.origin_y,dirty.width,dirty.height});
+    if(!incomplete&&st_vt_take_damage(w->vt,&dirty))
+        mark(w,(SDL_Rect){dirty.x+w->stats.origin_x,dirty.y+w->stats.origin_y,dirty.width,dirty.height});
     if(!w->redraw)return true;
-    if(w->dirty.w){
+    if(w->dirty.w&&!incomplete){
         if(!compose(w))return false;
         void *pixels;int pitch;SDL_Rect r=w->dirty;
         if(!SDL_LockTexture(w->texture,&r,&pixels,&pitch))return false;
@@ -225,9 +329,10 @@ bool st_window_present(st_window *w)
             w->rgb+((size_t)(r.y+row)*w->stats.width+r.x)*3,(size_t)r.w*3);
         SDL_UnlockTexture(w->texture);w->stats.upload_pixels+=(Uint64)r.w*r.h;
         w->stats.last_pitch=pitch;w->stats.last_upload=r;w->dirty=(SDL_Rect){0};
+        w->texture_ready=true;
     }
-    if(!SDL_SetRenderDrawColor(w->renderer,0,0,0,255)||!SDL_RenderClear(w->renderer)||
-       !SDL_RenderTexture(w->renderer,w->texture,NULL,NULL)||!SDL_RenderPresent(w->renderer))return false;
+    if(!w->texture_ready)return true;
+    if(!render_texture(w)||!SDL_RenderPresent(w->renderer))return false;
     ++w->stats.presents;w->redraw=false;return true;
 }
 void st_window_blink(st_window *w)
@@ -241,17 +346,18 @@ SDL_Window *st_window_native(st_window *w){return w->window;}
 bool st_window_capture(st_window *w,const char *path,bool renderer)
 {
     SDL_Surface *surface=NULL,*rgb=NULL;const Uint8 *pixels=w->rgb;int pitch=w->stats.width*3;
+    int width=w->stats.width,height=w->stats.height;
     if(renderer){
         /* Read the current renderer backbuffer after rendering its persistent
          * texture again; does not upload or present. */
-        if(!SDL_RenderTexture(w->renderer,w->texture,NULL,NULL))return false;
+        if(!render_texture(w))return false;
         surface=SDL_RenderReadPixels(w->renderer,NULL);if(!surface)return false;
         rgb=SDL_ConvertSurface(surface,SDL_PIXELFORMAT_RGB24);SDL_DestroySurface(surface);if(!rgb)return false;
-        pixels=rgb->pixels;pitch=rgb->pitch;
+        pixels=rgb->pixels;pitch=rgb->pitch;width=rgb->w;height=rgb->h;
     }
     FILE *f=fopen(path,"wb");bool ok=f!=NULL;
-    if(f){fprintf(f,"P6\n%d %d\n255\n",w->stats.width,w->stats.height);
-        for(int row=0;row<w->stats.height;++row)if(fwrite(pixels+(size_t)row*pitch,3,(size_t)w->stats.width,f)!=(size_t)w->stats.width)ok=false;
+    if(f){fprintf(f,"P6\n%d %d\n255\n",width,height);
+        for(int row=0;row<height;++row)if(fwrite(pixels+(size_t)row*pitch,3,(size_t)width,f)!=(size_t)width)ok=false;
         if(fclose(f))ok=false;
     }
     SDL_DestroySurface(rgb);return ok;

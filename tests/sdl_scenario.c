@@ -32,12 +32,50 @@ static void stats(FILE *f,const char *key,st_window *w){st_window_stats s;st_win
     (unsigned long long)s.texture_recreations,(unsigned long long)s.host_bytes,
     (unsigned long long)st_vt_sixel_bytes(st_window_terminal(w)),s.last_pitch,s.last_upload.x,s.last_upload.y,s.last_upload.w,s.last_upload.h);
 }
+static int xsixel_patch(const char *font)
+{
+    require(SDL_Init(SDL_INIT_VIDEO));
+    require(TTF_Init());
+    st_window *w = st_window_create(800, 600, font, NULL, NULL, true);
+    require(w != NULL);
+    pump(w);
+    feed(w, "\033[?25l\033[?80h\033[H\033Pq\"1;1;24;12#2;2;0;100;0!24~-!24~\033\\");
+    require(st_window_present(w));
+    st_window_stats before, after;
+    st_window_stats_get(w, &before);
+
+    /* A positioned update can span multiple SSH reads, even within its terminator. */
+    feed(w, "\033[?80l\033[1;1H\033Pq\"1;1;24;12#1;2;100;0;0!24~-");
+    require(st_window_present(w));
+    st_window_stats_get(w, &after);
+    if (after.upload_pixels != before.upload_pixels)
+        require(SDL_SetError("Incomplete Xsixel patch was presented"));
+    SDL_Event expose = {.type = SDL_EVENT_WINDOW_EXPOSED};
+    event(w, &expose);
+    require(st_window_present(w));
+    st_window_stats_get(w, &after);
+    require(after.presents == before.presents + 1 && after.upload_pixels == before.upload_pixels);
+    feed(w, "!24~\033");
+    require(st_window_present(w));
+    st_window_stats_get(w, &after);
+    require(after.upload_pixels == before.upload_pixels);
+    feed(w, "\\");
+    require(st_window_present(w));
+    st_window_stats_get(w, &after);
+    require(after.upload_pixels - before.upload_pixels == 24 * 12);
+    st_window_destroy(w);
+    TTF_Quit();
+    SDL_Quit();
+    return 0;
+}
+
 int main(int argc,char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--xsixel-patch")) return xsixel_patch(argv[2]);
     if(argc!=8){fprintf(stderr,"HOST PREFIX WIDTH HEIGHT DELAY SCENARIO FONT\n");return 2;}
     const char *prefix=argv[2];int width=atoi(argv[3]),height=atoi(argv[4]),delayed=atoi(argv[5]);
     require(SDL_Init(SDL_INIT_VIDEO));require(TTF_Init());sink out={0};
-    st_window *w=st_window_create(width,height,argv[7],emit,&out);require(w!=NULL);
+    st_window *w=st_window_create(width,height,argv[7],emit,&out,false);require(w!=NULL);
     SDL_Delay(50);pump(w);require(st_window_present(w));
     char name[4096];snprintf(name,sizeof(name),"%s.json",prefix);FILE *meta=fopen(name,"w");require(meta!=NULL);fputs("{\n",meta);stats(meta,"initial",w);
     if(!strcmp(argv[6],"patches")){
