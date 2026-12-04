@@ -8,7 +8,7 @@ before starting; neither file is created or modified by sixel-client.
 
 ```sh
 ./bin/sixel-client user@host --identity /absolute/private-identity \
-  --known-hosts /absolute/known_hosts --compress --size 840x624
+  --known-hosts /absolute/known_hosts --size 840x624
 ```
 
 The first window is 840×624 drawable pixels in the measured scale-1 Linux

@@ -213,5 +213,5 @@ if [[ $arch == x86_64 && ${SIXEL_TEST_XSIXEL:-0} == 1 ]]; then
         -DBUILD_TESTING=ON -DSIXEL_DESKTOP_TESTS=ON -DSIXEL_SSH_TESTS=ON \
         "-DSIXEL_XSIXEL_BINARIES=$xsixel_binaries" "-Dzstd_DIR=$zstd_prefix/lib/cmake/zstd"
     cmake --build "$work/xsixel-client" --target sixel-client --parallel "$jobs"
-    ctest --test-dir "$work/xsixel-client" --no-tests=error -R '^ssh-xsixel$' --verbose
+    ctest --test-dir "$work/xsixel-client" --no-tests=error -R '^(ssh-connection-form|ssh-xsixel)$' --verbose
 fi

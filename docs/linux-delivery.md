@@ -10,7 +10,7 @@ tar -xzf sixel-client-linux-x86_64.tar.gz
 ./sixel-client/bin/sixel-client --replay /absolute/path/to/host.bin
 ./sixel-client/bin/sixel-client user@host \
   --identity /absolute/path/to/id_ed25519 \
-  --known-hosts /absolute/path/to/known_hosts --compress
+  --known-hosts /absolute/path/to/known_hosts
 ```
 
 Keep `bin/` and `share/` together so the client can find its font and X11 locale data.
