@@ -3,12 +3,14 @@
 #define SIXEL_CONNECT_H
 
 #include <stdbool.h>
+#include "ssh/session.h"
 
 enum { ST_CONNECT_PATH_CAPACITY = 4096 };
 
 typedef struct {
     char host[1024], user[256], port[6];
     char identity[ST_CONNECT_PATH_CAPACITY], known_hosts[ST_CONNECT_PATH_CAPACITY], command[4096];
+    char window_manager[ST_XSIXEL_MANAGER_CAPACITY];
     char identity_path[ST_CONNECT_PATH_CAPACITY], known_hosts_path[ST_CONNECT_PATH_CAPACITY];
     bool xsixel_available, xsixel;
 } st_connect_form;

@@ -82,6 +82,9 @@ static const char *validate(st_connect_form *form, int *invalid)
     if (!readable_path(form->identity, form->identity_path)) return "Enter a readable private key file.";
     *invalid = KNOWN_HOSTS;
     if (!readable_path(form->known_hosts, form->known_hosts_path)) return "Enter a readable known_hosts file.";
+    *invalid = COMMAND;
+    if (form->xsixel && !st_ssh_xsixel_valid_manager(form->window_manager))
+        return "Enter a window manager executable name, such as wmaker or openbox.";
     return NULL;
 }
 
@@ -166,10 +169,6 @@ static bool draw_field(prompt *p, int index, SDL_FPoint mouse)
 {
     SDL_FRect rect = p->controls[index];
     const field *f = &p->fields[index];
-    if (index == COMMAND && p->form->xsixel)
-        return text(p, p->label, f->label, muted, rect.x, rect.y - 20, 0) &&
-               box(p->renderer, rect, field_bg, border) &&
-               text(p, p->input, "Xsixel opens a remote xterm", muted, rect.x + 11, rect.y + 8, 0);
     bool focused = p->focus == index;
     SDL_Color outline = focused ? accent : SDL_PointInRectFloat(&mouse, &rect) ? muted : border;
     if (!text(p, p->label, f->label, ink, rect.x, rect.y - 20, 0) ||
@@ -219,6 +218,12 @@ static bool render(prompt *p)
     if (!color(p->renderer, background) || !SDL_RenderClear(p->renderer) ||
         !text(p, p->heading, "Connect to a host", ink, p->x, p->y, 0) ||
         !text(p, p->label, "Use a private key and a verified host entry.", muted, p->x, p->y + 35, 0)) return false;
+    if (p->form->xsixel)
+        p->fields[COMMAND] = (field){"Window manager", "wmaker (Window Maker)",
+                                     p->form->window_manager, sizeof(p->form->window_manager)};
+    else
+        p->fields[COMMAND] = (field){"Command (optional)", "Leave empty for an interactive shell",
+                                     p->form->command, sizeof(p->form->command)};
     for (int i = 0; i < XSIXEL; ++i)
         if (!draw_field(p, i, mouse)) return false;
     if (p->form->xsixel_available) {
@@ -327,8 +332,7 @@ int st_connect_prompt(st_connect_form *form, const char *font, const char *messa
         {"User", "SSH username", form->user, sizeof(form->user)},
         {"Port", "22", form->port, sizeof(form->port)},
         {"Private key", "Path to your SSH private key", form->identity, sizeof(form->identity)},
-        {"Known hosts", "Path to your known_hosts file", form->known_hosts, sizeof(form->known_hosts)},
-        {"Command (optional)", "Leave empty for an interactive shell", form->command, sizeof(form->command)}
+        {"Known hosts", "Path to your known_hosts file", form->known_hosts, sizeof(form->known_hosts)}
     }, .form = form, .message = message, .error = error};
     int result = -1;
     p.window = SDL_CreateWindow("sixel-client | Connect", FORM_WIDTH, FORM_HEIGHT,
@@ -358,7 +362,7 @@ int st_connect_prompt(st_connect_form *form, const char *font, const char *messa
             if (key.key == SDLK_TAB) {
                 int direction = key.mod & SDL_KMOD_SHIFT ? CONNECT : 1;
                 int next = (p.focus + direction) % (CONNECT + 1);
-                while ((next == XSIXEL && !form->xsixel_available) || (next == COMMAND && form->xsixel))
+                if (next == XSIXEL && !form->xsixel_available)
                     next = (next + direction) % (CONNECT + 1);
                 focus(&p, next);
             } else if (p.focus == XSIXEL && key.key == SDLK_SPACE) {
@@ -373,7 +377,7 @@ int st_connect_prompt(st_connect_form *form, const char *font, const char *messa
         } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.windowID == id && event.button.button == SDL_BUTTON_LEFT) {
             SDL_FPoint click = {event.button.x, event.button.y};
             for (int i = 0; i <= CONNECT; ++i) {
-                if ((i == XSIXEL && !form->xsixel_available) || (i == COMMAND && form->xsixel)) continue;
+                if (i == XSIXEL && !form->xsixel_available) continue;
                 if (!SDL_PointInRectFloat(&click, &p.controls[i])) continue;
                 focus(&p, i);
                 if (i == XSIXEL) form->xsixel = !form->xsixel;

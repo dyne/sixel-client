@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 set -eu
 dir=$1
+manager_command=$2
 server=
 terminal=
 manager=
@@ -52,7 +53,12 @@ export DISPLAY=":$display"
 # Some X11 clients require an authority entry for the exact display.
 printf 'add %s . %s\n' "$DISPLAY" "$cookie" | xauth -q -f "$XAUTHORITY"
 unset cookie
-wmaker --dont-restore --no-autolaunch --static >/dev/null &
+if [ "$manager_command" = wmaker ]; then
+    set -- wmaker --dont-restore --no-autolaunch --static
+else
+    set -- "$manager_command"
+fi
+"$@" >/dev/null &
 manager=$!
 xterm -fn fixed >/dev/null &
 terminal=$!

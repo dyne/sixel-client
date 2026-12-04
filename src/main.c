@@ -63,6 +63,7 @@ static connection_attempt *start_connection(st_ssh_config config, const st_conne
     config.identity = attempt->values.identity_path;
     config.known_hosts = attempt->values.known_hosts_path;
     config.command = config.command ? attempt->values.command : NULL;
+    config.window_manager = config.window_manager ? attempt->values.window_manager : NULL;
     attempt->config = config;
     attempt->thread = SDL_CreateThread(prepare_connection, "SSH resolver", attempt);
     if (!attempt->thread) {
@@ -309,6 +310,9 @@ static int connect_gui(const char *font)
     st_connect_form form;
     st_connect_defaults(&form);
     form.xsixel_available = st_ssh_xsixel_available() != 0;
+#ifdef _WIN32
+    form.xsixel = form.xsixel_available;
+#endif
     char message[256] = "";
     bool error = false;
     for (;;) {
@@ -318,7 +322,7 @@ static int connect_gui(const char *font)
             .host = form.host, .user = form.user, .port = atoi(form.port),
             .identity = form.identity_path, .known_hosts = form.known_hosts_path,
             .command = !form.xsixel && form.command[0] ? form.command : NULL,
-            .xsixel = form.xsixel
+            .xsixel = form.xsixel, .window_manager = form.xsixel ? form.window_manager : NULL
         }};
         message[0] = 0;
         error = run_terminal(&options, font, message) != 0;
@@ -329,6 +333,12 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--version")) {
         puts("sixel-client " SIXEL_VERSION);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--xsixel-architectures")) {
+        const char *arch;
+        for (size_t i = 0; (arch = st_ssh_xsixel_architecture(i)); ++i)
+            puts(arch);
         return 0;
     }
     char installed_font[4096];
@@ -364,6 +374,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--session-report") && i + 1 < argc) options.report = argv[++i];
         else if (!strcmp(argv[i], "--command") && i + 1 < argc) options.ssh.command = argv[++i];
         else if (!strcmp(argv[i], "--xsixel")) options.ssh.xsixel = 1;
+        else if (!strcmp(argv[i], "--window-manager") && i + 1 < argc) options.ssh.window_manager = argv[++i];
         else if (!strcmp(argv[i], "--xsixel-log") && i + 1 < argc) options.xsixel_log = argv[++i];
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d", &options.width, &options.height) != 2) return 2;
@@ -371,12 +382,13 @@ int main(int argc, char **argv)
         else {
             fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--compress] [--command STRING | --xsixel]]\n"
                   "Common: [--size 800x600] [--font FILE]\n"
-                  "Xsixel: [--xsixel-log FILE]\n", stderr);
+                  "Xsixel: [--window-manager NAME] [--xsixel-log FILE]\n", stderr);
             return 2;
         }
     }
     if (!gui && ((!options.replay && !remote) || (options.replay && remote) ||
-        (!remote && (options.record || options.report || options.ssh.command || options.ssh.xsixel)) ||
+        (!remote && (options.record || options.report || options.ssh.command || options.ssh.xsixel ||
+                     options.ssh.window_manager)) ||
         options.width < 64 || options.height < 64 || options.width > 8192 || options.height > 8192)) return 2;
     if (options.ssh.xsixel && options.ssh.command) {
         fputs("--xsixel and --command cannot be combined.\n", stderr);
@@ -384,6 +396,11 @@ int main(int argc, char **argv)
     }
     if (options.xsixel_log && !options.ssh.xsixel) {
         fputs("--xsixel-log requires --xsixel.\n", stderr);
+        return 2;
+    }
+    if (options.ssh.window_manager && (!options.ssh.xsixel ||
+        !st_ssh_xsixel_valid_manager(options.ssh.window_manager))) {
+        fputs("--window-manager requires --xsixel and a remote executable name.\n", stderr);
         return 2;
     }
     if (options.ssh.xsixel && !st_ssh_xsixel_available()) {

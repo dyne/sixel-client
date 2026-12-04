@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 2 ]]; then
-    printf 'Usage: %s DYNE_MUSL_CC OUTPUT_BINARY\n' "$0" >&2
+if [[ $# != 2 && $# != 3 ]]; then
+    printf 'Usage: %s DYNE_MUSL_CC OUTPUT_BINARY [RELEASE_ARCHIVE]\n' "$0" >&2
     exit 2
 fi
 
@@ -161,4 +161,24 @@ if grep -Eq 'INTERP|\(NEEDED\)' "$work/elf.txt"; then
     exit 1
 fi
 install -m 0755 -- "$binary" "$work/Xsixel"
+if [[ $# == 3 ]]; then
+    package="$work/package"
+    mkdir -p -- "$package/licenses"
+    cp -- "$work/Xsixel" "$package/"
+    cp -- "$source_root/LICENSE" "$package/licenses/sixel-client.txt"
+    for source in "$xserver" "$work"/xorgproto-* "$work"/libXau-* "$work"/libXdmcp-* \
+                  "$work"/xtrans-* "$work"/xcb-proto-* "$work"/libxcb-* "$work"/libX11-* \
+                  "$work"/libxkbfile-* "$work"/libfontenc-* "$work"/libXfont2-* "$work"/libsixel-*; do
+        for notice in "$source"/COPYING* "$source"/LICENSE*; do
+            [[ -f $notice ]] || continue
+            cp -- "$notice" "$package/licenses/${source##*/}-${notice##*/}"
+        done
+    done
+    for dependency in pixman freetype brotli bzip2 libpng; do
+        if [[ -d $sdk_prefix/share/licenses/$dependency ]]; then
+            cp -R -- "$sdk_prefix/share/licenses/$dependency" "$package/licenses/"
+        fi
+    done
+    tar -czf "$3" -C "$package" .
+fi
 mv -fT -- "$work/Xsixel" "$output"

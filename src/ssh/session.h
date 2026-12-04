@@ -5,16 +5,20 @@
 typedef struct st_ssh st_ssh;
 typedef struct { int rows, columns, width, height; } st_ssh_size;
 typedef struct {size_t reads, writes, short_writes, write_would_block;} st_ssh_stats;
+enum { ST_XSIXEL_MANAGER_CAPACITY = 64 };
 typedef struct {
     const char *host, *user, *identity, *known_hosts;
     int port, compression;
     st_ssh_size size;
     const char *command; /* NULL opens a shell, otherwise send an SSH exec request. */
     int xsixel; /* Start the bundled X11 server instead of running command or a shell. */
+    const char *window_manager; /* A remote executable name. NULL or empty selects Window Maker. */
     void (*diagnostics)(void *, const void *, size_t);
     void *diagnostics_user;
 } st_ssh_config;
 int st_ssh_xsixel_available(void);
+const char *st_ssh_xsixel_architecture(size_t index);
+int st_ssh_xsixel_valid_manager(const char *name);
 /* Creation resolves DNS synchronously and may run on a worker. After handoff,
  * all operations are nonblocking and belong to the stepping thread. Config
  * strings must live until destruction. No credentials or host files are modified. */

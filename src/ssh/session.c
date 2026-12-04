@@ -144,11 +144,25 @@ static int initialize_ssh(st_ssh *s)
 
 int st_ssh_xsixel_available(void)
 {
+    return st_ssh_xsixel_architecture(0) != NULL;
+}
+
+const char *st_ssh_xsixel_architecture(size_t index)
+{
 #ifdef SIXEL_HAS_XSIXEL
-    return 1;
+    return st_xsixel_architecture(index);
 #else
-    return 0;
+    (void)index;
+    return NULL;
 #endif
+}
+
+int st_ssh_xsixel_valid_manager(const char *name)
+{
+    static const char alnum[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    static const char allowed[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.+";
+    return !name || !*name || (strchr(alnum, *name) &&
+        strlen(name) < ST_XSIXEL_MANAGER_CAPACITY && strspn(name, allowed) == strlen(name));
 }
 
 st_ssh *st_ssh_create(const st_ssh_config *c)
@@ -159,6 +173,10 @@ st_ssh *st_ssh_create(const st_ssh_config *c)
     s->began_ms=monotonic_ms();
     if(c->xsixel && (!st_ssh_xsixel_available() || c->command)){
         fail(s,"Xsixel requires an embedded payload and cannot be combined with a command");
+        return s;
+    }
+    if(c->xsixel && !st_ssh_xsixel_valid_manager(c->window_manager)){
+        fail(s,"Invalid Xsixel window manager executable name");
         return s;
     }
 #ifdef _WIN32
@@ -222,7 +240,7 @@ int st_ssh_step(st_ssh *s,void (*receive)(void *,const void *,size_t),void *user
 #ifdef SIXEL_HAS_XSIXEL
         if(s->config.xsixel){
             if(!s->xsixel){
-                s->xsixel=st_xsixel_create();
+                s->xsixel=st_xsixel_create(s->config.window_manager);
                 if(!s->xsixel)return fail(s,"Xsixel setup allocation failed");
             }
             int setup=st_xsixel_step(s->xsixel,s->session);

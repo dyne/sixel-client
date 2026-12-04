@@ -75,11 +75,22 @@ delivery, see [Linux desktop over SSH](linux-workflow.md).
 
 ## Embedded Xsixel
 
+The official Windows installer includes Xsixel for x86_64 and AArch64 Linux
+SSH hosts. The connection form selects **Start an Xsixel X11 session** by
+default on Windows. Leave **Window manager** blank to use Window Maker, or
+enter the executable name of an installed foreground window manager, such as
+`openbox`. Clear the Xsixel checkbox to open a shell or use **Command (optional)**.
+The host still needs the window manager and X11 runtime tools listed below.
+
+The GitHub release also contains standalone `xsixel-linux-x86_64.tar.gz` and
+`xsixel-linux-aarch64.tar.gz` archives for manual installation. Each archive
+contains the same static Xsixel binary embedded in Windows Setup.
+
 Configure the client with one or more Linux Xsixel executables. Install the
 `zstd` command and a Zstd development package with the static CMake target.
 You can build the payload with the [Xsixel target](#building-xsixel) below.
 On Windows, enable the optional vcpkg manifest feature with
-`-DVCPKG_MANIFEST_FEATURES=xsixel` and make the `zstd` command available on PATH.
+`-DVCPKG_MANIFEST_FEATURES=xsixel` to install both Zstd and its build-time tool.
 
 ```sh
 cmake -S . -B build \
@@ -105,19 +116,19 @@ uploads it via SCP. It creates `~/.local/lib/sixel-client/` as needed, stages th
 upload there and atomically installs it as `~/.local/lib/sixel-client/Xsixel`
 with mode `0700`.
 The SSH host needs a home directory that allows executable files, legacy
-SCP support, at least two SSH session channels, `xauth`, `wmaker`, `xterm`, `xkbcomp`,
-XKB data and X11 fonts including `fixed`. A dynamically linked Xsixel also
+SCP support, at least two SSH session channels, `xauth`, the chosen window manager,
+`xterm`, `xkbcomp`, XKB data and X11 fonts including `fixed`. A dynamically linked Xsixel also
 needs its shared libraries on the host. See [the Xsixel build and runtime dependencies](https://github.com/jaromil/xlibre/blob/97e112799/hw/xsixel/README.md).
 
 Xsixel chooses a free local display, uses a private Xauthority cookie and
 renders directly into the SSH PTY. Once the display is ready, the launcher
-starts Window Maker and the initial xterm as separate processes. Programs
+starts the window manager and the initial xterm as separate processes. Programs
 started from xterm inherit `DISPLAY` and `XAUTHORITY`. Exiting xterm or
-Window Maker ends the session. The installed binary persists between
+the window manager ends the session. The installed binary persists between
 sessions. The authority file and upload staging are removed on exit or
 disconnect. Choose the SIXEL window size before connecting.
 
-Xsixel and Window Maker send stderr through a separate SSH channel. CLI
+Xsixel and the window manager send stderr through a separate SSH channel. CLI
 sessions write it to local stderr by default, or append it to the path
 passed via `--xsixel-log`. The connection form appends to `xsixel.log` in
 the application's data directory. On Linux this is normally
