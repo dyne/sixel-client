@@ -47,6 +47,8 @@ typedef enum {
     ST_VT_RESIZE_REQUESTED, ST_VT_RESIZE_REDRAW
 } st_vt_resize_state;
 void st_vt_enable_xsixel_resize(st_vt *terminal);
+/* Acknowledge numbered, completely decoded frames in managed Xsixel sessions. */
+void st_vt_enable_xsixel_frame_acks(st_vt *terminal);
 int st_vt_request_xsixel_resize(st_vt *terminal, int rows, int columns);
 st_vt_resize_state st_vt_xsixel_resize_state(const st_vt *terminal);
 int st_vt_render_rgb(const st_vt *terminal, uint8_t *rgb, size_t stride,

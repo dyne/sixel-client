@@ -233,6 +233,10 @@ def main():
                 return re.search(rb'\x1bP[0-9;]*q[^\x1b]*\x1b\\', data)
 
             wait(rendered_stream, app, 'complete SIXEL frame')
+            frame_marker = rb'\x1b\[=[1-9][0-9]*n'
+            marker = wait(lambda: re.search(frame_marker, record.read_bytes()),
+                          app, 'numbered Xsixel frame')
+            wait(lambda: marker.group() in replies.read_bytes(), app, 'client frame acknowledgement')
             window = wait(lambda: next(iter(terminal_windows(local)), None), app, 'native SDL terminal')
             geometry = window.get_geometry()
             png(evidence / 'session.png', geometry.width, geometry.height,
@@ -426,7 +430,7 @@ def main():
             local.sync()
             send_keys(('e', 'x', 'i', 't', 'Return'))
             assert app.wait(timeout=10) == 0, (evidence / 'client.log').read_text()
-            assert b'exit\r' in replies.read_bytes()
+            assert b'exit\r' in re.sub(frame_marker, b'', replies.read_bytes())
             assert b'wmaker stderr fixture' not in record.read_bytes()
             assert not directory.exists(), 'Remote session directory survived session exit'
             assert not staging.exists(), 'Remote upload staging survived session exit'

@@ -88,10 +88,31 @@ static void xsixel_resize_packets(void)
     st_vt_destroy(t);
 }
 
+static void xsixel_frame_acknowledgements(void)
+{
+    sink out = {0};
+    st_vt *t = create(&out);
+    const char *image = "\033Pq#1;2;100;0;0~\033\\";
+    feed(t, image);
+    feed(t, "\033[=1n");
+    expect(&out, "");
+
+    st_vt_enable_xsixel_frame_acks(t);
+    feed(t, "\033Pq~\030\033[=2n");
+    expect(&out, "");
+    feed(t, image);
+    feed(t, "\033[=0n\033[=1;2n\033[=1000000n\033[=");
+    expect(&out, "");
+    feed(t, "3n\033[=3n");
+    expect(&out, "\033[=3n");
+    st_vt_destroy(t);
+}
+
 int main(void)
 {
     pointer_packets();
     xsixel_resize_packets();
+    xsixel_frame_acknowledgements();
     sink out={0};st_vt *t=create(&out);
     feed(t,"12345678");CHECK(state(t).wrap_pending);CHECK(state(t).row==0);
     feed(t,"X");CHECK(state(t).row==1);CHECK(cp(t,1,0)=='X');
