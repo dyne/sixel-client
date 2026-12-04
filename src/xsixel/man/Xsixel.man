@@ -30,6 +30,12 @@ and uses pixel coordinates when the terminal confirms the mode is active.
 Otherwise it uses character-cell coordinates.
 .SH OPTIONS
 .TP
+.B \-localcursor
+Leave the pointer out of the SIXEL image and send cursor shapes and hotspots
+as separate updates for the client to display. Mouse motion, buttons and
+scrolling continue to reach X11. sixel-client enables this option for its
+managed sessions. Without the option, Xsixel draws the pointer into the image.
+.TP
 .B \-damage
 Use automatic partial redraws with the fixed palette (default). Xsixel expands changed
 areas to cell boundaries and sends them at the terminal cursor position.

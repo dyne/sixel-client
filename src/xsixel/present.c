@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include <dix-config.h>
 #include "xsixel.h"
+#include "cursorstr.h"
 #include "pixmapstr.h"
+#include "servermd.h"
 #include "shadow.h"
 #include "os.h"
 #include "os/ddx_priv.h"
@@ -17,6 +19,7 @@ static sixel_dither_t *palette;
 static enum { COLOR_FIXED, COLOR_ADAPTIVE, COLOR_HIGH } colorMode = COLOR_FIXED;
 
 static Bool damageUpdates = TRUE;
+static Bool localCursor;
 static int width, height, cellWidth, cellHeight, textWidth, textHeight;
 static Bool firstFrame;
 static BoxRec pending;
@@ -24,11 +27,23 @@ static int tty = -1;
 static char *packet;
 static size_t packetSize, sent;
 static FILE *stream;
+enum { MAX_CURSOR_SIZE = 128 };
+static struct {
+    int width, height, hotX, hotY;
+    CARD32 pixels[MAX_CURSOR_SIZE * MAX_CURSOR_SIZE];
+    Bool pending;
+} pointerShape;
+
+static void drainOutput(int fd, int ready, void *data);
 
 /** Select how the RGB framebuffer is represented in SIXEL. */
 int
 ddxProcessArgument(int argc, char *argv[], int i)
 {
+    if (!strcmp(argv[i], "-localcursor")) {
+        localCursor = TRUE;
+        return 1;
+    }
     if (!strcmp(argv[i], "-damage")) {
         damageUpdates = TRUE;
         return 1;
@@ -60,6 +75,13 @@ ddxUseMsg(void)
     ErrorF("Xsixel uses the foreground SIXEL terminal for its screen, keyboard and pointer.\n");
     ErrorF("-damage | -nodamage   automatic cell-aligned patches (default) or full frames\n");
     ErrorF("-colors fixed|adaptive|high   fixed xterm palette (default), per-frame palette or 15-bit SIXEL\n");
+    ErrorF("-localcursor   send cursor shapes for local display without painting them in SIXEL\n");
+}
+
+Bool
+xsixelUsesLocalCursor(void)
+{
+    return localCursor;
 }
 
 /** Only the fixed palette can safely be shared by independently painted patches. */
@@ -93,6 +115,7 @@ xsixelStartOutput(int w, int h, int cols, int rows, int cw, int ch)
     textHeight = rows * cellHeight;
     firstFrame = TRUE;
     pending = (BoxRec){0};
+    pointerShape.pending = FALSE;
     const char *path = ttyname(STDOUT_FILENO);
     if (!path || (tty = open(path, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)) < 0)
         FatalError("Could not open the terminal for nonblocking SIXEL output\n");
@@ -108,6 +131,70 @@ xsixelStartOutput(int w, int h, int cols, int rows, int cw, int ch)
         sixel_dither_set_pixelformat(palette, SIXEL_PIXELFORMAT_RGB888);
         sixel_dither_set_diffusion_type(palette, SIXEL_DIFFUSE_NONE);
     }
+}
+
+static Bool
+cursorBit(const unsigned char *bits, int x)
+{
+    unsigned mask = screenInfo.bitmapBitOrder == LSBFirst ? 1u << (x & 7) : 0x80u >> (x & 7);
+    return (bits[x / 8] & mask) != 0;
+}
+
+static CARD32
+cursorColor(unsigned red, unsigned green, unsigned blue)
+{
+    return 0xff000000u | ((red >> 8) << 16) | ((green >> 8) << 8) | (blue >> 8);
+}
+
+/* RENDER stores premultiplied ARGB. Send straight alpha for SDL cursor surfaces. */
+static CARD32
+straightAlpha(CARD32 value)
+{
+    unsigned alpha = value >> 24;
+    if (alpha == 0) return 0;
+    if (alpha == 255) return value;
+    unsigned red = min(255, (((value >> 16) & 255) * 255 + alpha / 2) / alpha);
+    unsigned green = min(255, (((value >> 8) & 255) * 255 + alpha / 2) / alpha);
+    unsigned blue = min(255, ((value & 255) * 255 + alpha / 2) / alpha);
+    return (alpha << 24) | (red << 16) | (green << 8) | blue;
+}
+
+/** Snapshot the cursor before returning to X11, since it can free the original. */
+void
+xsixelQueueCursor(ScreenPtr screen, CursorPtr cursor)
+{
+    if (tty < 0)
+        return;
+    pointerShape.width = pointerShape.height = pointerShape.hotX = pointerShape.hotY = 0;
+    if (cursor && !cursor->bits->emptyMask) {
+        CursorBitsPtr bits = cursor->bits;
+        if (bits->width > MAX_CURSOR_SIZE || bits->height > MAX_CURSOR_SIZE ||
+            bits->xhot >= bits->width || bits->yhot >= bits->height) {
+            pointerShape.hotX = 1; /* Use the client's default arrow. */
+        } else {
+            pointerShape.width = bits->width;
+            pointerShape.height = bits->height;
+            pointerShape.hotX = bits->xhot;
+            pointerShape.hotY = bits->yhot;
+            const CARD32 fg = cursorColor(cursor->foreRed, cursor->foreGreen, cursor->foreBlue);
+            const CARD32 bg = cursorColor(cursor->backRed, cursor->backGreen, cursor->backBlue);
+            const int stride = BitmapBytePad(bits->width);
+            for (int y = 0; y < bits->height; ++y) {
+                for (int x = 0; x < bits->width; ++x) {
+                    int index = y * bits->width + x;
+                    if (bits->argb)
+                        pointerShape.pixels[index] = straightAlpha(bits->argb[index]);
+                    else if (cursorBit(bits->mask + y * stride, x))
+                        pointerShape.pixels[index] = cursorBit(bits->source + y * stride, x) ? fg : bg;
+                    else
+                        pointerShape.pixels[index] = 0;
+                }
+            }
+        }
+    }
+    pointerShape.pending = TRUE;
+    if (!SetNotifyFd(tty, drainOutput, X_NOTIFY_WRITE, screen))
+        FatalError("Could not monitor terminal output\n");
 }
 
 /** Drop queued damage and cancel a partial DCS before ncurses restores the terminal. */
@@ -156,8 +243,8 @@ encodeFrame(int w, int h)
 }
 
 /** Snapshot the most recent pixels inside the accumulated damage bounds. */
-static void
-preparePacket(ScreenPtr screen)
+static SIXELSTATUS
+encodeDamage(ScreenPtr screen)
 {
     BoxRec box = pending;
     pending = (BoxRec){0};
@@ -189,17 +276,31 @@ preparePacket(ScreenPtr screen)
             *dst++ = row[x];
         }
     }
-    stream = open_memstream(&packet, &packetSize);
-    if (!stream)
-        FatalError("Could not allocate SIXEL packet\n");
     if (patch)
         fprintf(stream, "\033[?80l\033[%d;%dH", box.y1 / cellHeight + 1, box.x1 / cellWidth + 1);
     else
         fputs("\033[?80h\033[H", stream);
-    SIXELSTATUS status = encodeFrame(box.x2 - box.x1, box.y2 - box.y1);
+    return encodeFrame(box.x2 - box.x1, box.y2 - box.y1);
+}
+
+static void
+preparePacket(ScreenPtr screen)
+{
+    stream = open_memstream(&packet, &packetSize);
+    if (!stream)
+        FatalError("Could not allocate terminal output packet\n");
+    if (pointerShape.pending) {
+        fprintf(stream, "\033P=1;%d;%d;%d;%dp", pointerShape.width, pointerShape.height,
+                pointerShape.hotX, pointerShape.hotY);
+        for (int i = 0; i < pointerShape.width * pointerShape.height; ++i)
+            fprintf(stream, "%08x", (unsigned)pointerShape.pixels[i]);
+        fputs("\033\\", stream);
+        pointerShape.pending = FALSE;
+    }
+    Bool encoded = pending.x1 == pending.x2 || SIXEL_SUCCEEDED(encodeDamage(screen));
     int failed = ferror(stream);
-    if (fclose(stream) || failed || SIXEL_FAILED(status))
-        FatalError("Could not encode SIXEL packet\n");
+    if (fclose(stream) || failed || !encoded)
+        FatalError("Could not encode terminal output packet\n");
 }
 
 /** Send one chunk per writable notification, then return to X11 and tty input. */
@@ -208,6 +309,10 @@ drainOutput(int fd, int ready, void *data)
 {
     if (ready & X_NOTIFY_ERROR) {
         GiveUp(0);
+        return;
+    }
+    if (!packet && !pointerShape.pending && pending.x1 == pending.x2) {
+        RemoveNotifyFd(fd);
         return;
     }
     if (!packet)
@@ -224,7 +329,7 @@ drainOutput(int fd, int ready, void *data)
         free(packet);
         packet = NULL;
         sent = packetSize = 0;
-        if (pending.x1 == pending.x2)
+        if (pending.x1 == pending.x2 && !pointerShape.pending)
             RemoveNotifyFd(fd);
     }
 }

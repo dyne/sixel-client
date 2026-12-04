@@ -32,6 +32,33 @@ static void stats(FILE *f,const char *key,st_window *w){st_window_stats s;st_win
     (unsigned long long)s.texture_recreations,(unsigned long long)s.host_bytes,
     (unsigned long long)st_vt_sixel_bytes(st_window_terminal(w)),s.last_pitch,s.last_upload.x,s.last_upload.y,s.last_upload.w,s.last_upload.h);
 }
+static void xsixel_native_cursor(st_window *w)
+{
+    SDL_Window *native = st_window_native(w);
+    require(SDL_RaiseWindow(native));
+    SDL_WarpMouseInWindow(native, 120, 120);
+    Uint64 deadline = SDL_GetTicks() + 2000;
+    do {
+        pump(w);
+        if (SDL_GetMouseFocus() == native) break;
+        if (SDL_GetTicks() >= deadline) require(SDL_SetError("X cursor test window did not receive mouse focus"));
+        SDL_Delay(5);
+    } while (true);
+
+    SDL_Cursor *arrow = SDL_GetDefaultCursor();
+    require(arrow != NULL);
+    feed(w, "\033[?1003h\033P=1;2;2;1;1pffff00000000000000000000ffffffff\033\\");
+    require(st_window_present(w));
+    require(SDL_CursorVisible() && SDL_GetCursor() != arrow);
+    feed(w, "\033P=1;0;0;0;0p\033\\");
+    require(st_window_present(w));
+    require(!SDL_CursorVisible());
+    feed(w, "\033[?1003l");
+    require(st_window_present(w));
+    require(SDL_CursorVisible() && SDL_GetCursor() == arrow);
+    puts("Native SDL installed the X11 cursor shape and restored the default");
+}
+
 static int xsixel_patch(const char *font)
 {
     require(SDL_Init(SDL_INIT_VIDEO));
@@ -63,6 +90,8 @@ static int xsixel_patch(const char *font)
     require(st_window_present(w));
     st_window_stats_get(w, &after);
     require(after.upload_pixels - before.upload_pixels == 24 * 12);
+    if (strcmp(SDL_GetCurrentVideoDriver(), "dummy"))
+        xsixel_native_cursor(w);
     st_window_destroy(w);
     TTF_Quit();
     SDL_Quit();

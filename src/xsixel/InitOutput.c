@@ -93,6 +93,44 @@ static miPointerScreenFuncRec pointerCursorFuncs = {
 };
 
 static Bool
+realizeLocalCursor(DeviceIntPtr device, ScreenPtr screen, CursorPtr cursor)
+{
+    return TRUE;
+}
+
+static void
+setLocalCursor(DeviceIntPtr device, ScreenPtr screen, CursorPtr cursor, int x, int y)
+{
+    xsixelQueueCursor(screen, cursor);
+}
+
+static void
+moveLocalCursor(DeviceIntPtr device, ScreenPtr screen, int x, int y)
+{
+    /* The client has already moved its own pointer. */
+}
+
+static Bool
+initLocalCursor(DeviceIntPtr device, ScreenPtr screen)
+{
+    return TRUE;
+}
+
+static void
+cleanupLocalCursor(DeviceIntPtr device, ScreenPtr screen)
+{
+}
+
+static miPointerSpriteFuncRec localCursorFuncs = {
+    .RealizeCursor = realizeLocalCursor,
+    .UnrealizeCursor = realizeLocalCursor,
+    .SetCursor = setLocalCursor,
+    .MoveCursor = moveLocalCursor,
+    .DeviceCursorInitialize = initLocalCursor,
+    .DeviceCursorCleanup = cleanupLocalCursor,
+};
+
+static Bool
 xsixelCloseScreen(ScreenPtr pScreen)
 {
     pScreen->CloseScreen = closeScreen;
@@ -208,7 +246,12 @@ xsixelScreenInit(ScreenPtr pScreen, int argc, char **argv)
     fbPictureInit(pScreen, 0, 0);
     if (!xsixelRandRInit(pScreen))
         return FALSE;
-    miDCInitialize(pScreen, &pointerCursorFuncs);
+    if (xsixelUsesLocalCursor()) {
+        if (!miPointerInitialize(pScreen, &localCursorFuncs, &pointerCursorFuncs, FALSE))
+            return FALSE;
+    } else if (!miDCInitialize(pScreen, &pointerCursorFuncs)) {
+        return FALSE;
+    }
 
     pScreen->blackPixel = 0;
     pScreen->whitePixel = 1;

@@ -12,6 +12,7 @@ struct st_window {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
+    SDL_Cursor *remote_cursor;
     TTF_Font *font;
     st_vt *vt;
     uint8_t *rgb;
@@ -19,6 +20,7 @@ struct st_window {
     SDL_Rect dirty;
     SDL_FRect viewport;
     bool xsixel, local_cursor_hidden, texture_ready;
+    bool remote_cursor_mode, remote_cursor_invisible;
     unsigned pressed_buttons;
     bool redraw, cursor_on, failed;
     float wheel_remainder;
@@ -148,6 +150,26 @@ static bool geometry(st_window *w,bool unavailable)
     w->stats.presentation_suspended=0;
     w->dirty=(SDL_Rect){0};return st_window_recreate(w);
 }
+static void set_remote_cursor(void *user, int width, int height, int hot_x, int hot_y, const uint32_t *pixels)
+{
+    st_window *w = user;
+    SDL_Cursor *cursor = NULL;
+    if (width && height) {
+        SDL_Surface *surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_ARGB8888,
+                                                     (void *)pixels, width * (int)sizeof(*pixels));
+        if (surface) {
+            cursor = SDL_CreateColorCursor(surface, hot_x, hot_y);
+            SDL_DestroySurface(surface);
+        }
+    }
+    if (w->remote_cursor && SDL_GetCursor() == w->remote_cursor)
+        SDL_SetCursor(cursor ? cursor : SDL_GetDefaultCursor());
+    SDL_DestroyCursor(w->remote_cursor);
+    w->remote_cursor = cursor;
+    w->remote_cursor_mode = true;
+    w->remote_cursor_invisible = !width && hot_x == 0;
+}
+
 st_window *st_window_create(int width,int height,const char *font,st_vt_output output,void *user,bool xsixel)
 {
     st_window *w=calloc(1,sizeof(*w));if(!w)return NULL;
@@ -161,6 +183,10 @@ st_window *st_window_create(int width,int height,const char *font,st_vt_output o
     st_sixel_config cfg={w->stats.rows,w->stats.columns,w->stats.cell_width,w->stats.cell_height,
                          256,MAX_SIXEL_WIDTH,MAX_SIXEL_HEIGHT,128u*1024u*1024u};
     w->vt=st_vt_create(&cfg,output,user);if(!w->vt)goto fail;
+    if(xsixel && st_vt_set_pointer_handler(w->vt, set_remote_cursor, w)){
+        SDL_SetError("Could not allocate Xsixel cursor state");
+        goto fail;
+    }
     if(!SDL_StartTextInput(w->window))goto fail;
     return w;
 fail:
@@ -169,6 +195,7 @@ fail:
 void st_window_destroy(st_window *w)
 {
     if(!w)return;
+    SDL_DestroyCursor(w->remote_cursor);
     if(w->local_cursor_hidden)SDL_ShowCursor();
     st_vt_destroy(w->vt);free(w->rgb);TTF_CloseFont(w->font);
     SDL_DestroyTexture(w->texture);SDL_DestroyRenderer(w->renderer);SDL_DestroyWindow(w->window);free(w);
@@ -215,7 +242,7 @@ static void forward_mouse(st_window *w, int action, int button, float x, float y
 
 static bool update_local_cursor(st_window *w)
 {
-    bool hide = false;
+    bool over = false;
     if (!w->stats.presentation_suspended && SDL_GetMouseFocus() == w->window) {
         st_vt_state state;
         st_vt_get_state(w->vt, &state);
@@ -223,9 +250,17 @@ static bool update_local_cursor(st_window *w)
             float x, y;
             SDL_GetMouseState(&x, &y);
             if (!SDL_RenderCoordinatesFromWindow(w->renderer, x, y, &x, &y)) return false;
-            hide = over_desktop(w, x, y);
+            over = over_desktop(w, x, y);
         }
     }
+    SDL_Cursor *cursor = over && w->remote_cursor ? w->remote_cursor : SDL_GetDefaultCursor();
+    if (cursor && cursor != SDL_GetCursor() && !SDL_SetCursor(cursor)) {
+        if (cursor != w->remote_cursor) return false;
+        /* A backend that rejects the custom shape can still provide its arrow. */
+        SDL_DestroyCursor(w->remote_cursor);
+        w->remote_cursor = NULL;
+    }
+    bool hide = over && (!w->remote_cursor_mode || w->remote_cursor_invisible);
     if (hide == w->local_cursor_hidden) return true;
     if (!(hide ? SDL_HideCursor() : SDL_ShowCursor())) return false;
     w->local_cursor_hidden = hide;

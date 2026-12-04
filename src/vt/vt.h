@@ -23,7 +23,8 @@ typedef struct {
 
 /* Geometry is validated by sixel-core. output is synchronous and may be NULL;
  * callbacks may not mutate the terminal. All coordinates in the API are zero
- * based; protocol replies/input are one based. Feed buffers no control string. */
+ * based; protocol replies/input are one based. Only the optional managed
+ * pointer handler accepts a bounded control-string payload. */
 st_vt *st_vt_create(const st_sixel_config *config, st_vt_output output, void *user);
 void st_vt_destroy(st_vt *terminal);
 int st_vt_resize(st_vt *terminal, int rows, int columns, int cell_width, int cell_height);
@@ -33,6 +34,12 @@ const st_vt_cell *st_vt_cell_at(const st_vt *terminal, int row, int column);
 uint64_t st_vt_sixel_bytes(const st_vt *terminal);
 /* A SIXEL DCS has begun and its string terminator has not arrived. */
 int st_vt_sixel_in_progress(const st_vt *terminal);
+/* Install before feeding the managed Xsixel stream. The callback borrows
+ * straight-alpha ARGB pixels until it returns. For a zero-sized cursor,
+ * hot_x == 0 hides it and hot_x == 1 selects the native default. */
+typedef void (*st_vt_pointer_handler)(void *user, int width, int height, int hot_x, int hot_y,
+                                      const uint32_t *pixels);
+int st_vt_set_pointer_handler(st_vt *terminal, st_vt_pointer_handler handler, void *user);
 int st_vt_render_rgb(const st_vt *terminal, uint8_t *rgb, size_t stride,
                      st_vt_painter paint, void *user);
 int st_vt_take_damage(st_vt *terminal, st_sixel_rect *rectangle);
