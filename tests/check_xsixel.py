@@ -44,9 +44,12 @@ def server_config(root, port, remote_home, privileged):
         wmaker = sdk / 'usr/libexec/WindowMaker/wmaker'
         shutil.copytree(sdk / 'etc/GNUstep/Defaults', preferences / 'Defaults')
         shutil.copytree(sdk / 'usr/share/WindowMaker', preferences / 'Library/WindowMaker', symlinks=True)
-        (preferences / 'Defaults/WMRootMenu').write_text('("Applications", ("Exit", EXIT))\n')
     else:
         wmaker = shutil.which('wmaker', path=search_path)
+    (preferences / 'Defaults').mkdir(parents=True, exist_ok=True)
+    (preferences / 'Defaults/WMRootMenu').write_text(
+        '("Applications", ("Terminal", SHORTCUT, "Control+F9", EXEC, "xterm -fn fixed"), '
+        '("Exit", SHORTCUT, "Control+F10", EXIT, QUICK))\n')
     assert wmaker, 'Window Maker is required for the Xsixel integration test'
     (tools / 'wmaker').write_text(
         '#!/bin/sh\nprintf "wmaker stderr fixture\\n" >&2\n'
@@ -225,8 +228,6 @@ def main():
                             if matches(candidate) and candidate.query_tree().parent.id != remote_root.id:
                                 return candidate
 
-            xterm = wait(lambda: managed_window(lambda candidate: candidate.get_wm_class() == ('xterm', 'XTerm')),
-                         app, 'Window Maker managing the remote xterm')
             wait(lambda: b'wmaker stderr fixture' in diagnostics.read_bytes(), app, 'Window Maker stderr')
             rgb_frame = rb'\x1bP=1;0;0;\d+;\d+;\d+r[A-Za-z0-9+/]+\x1b\\'
             wait(lambda: re.search(rgb_frame, record.read_bytes()), app, 'complete RGB desktop')
@@ -240,6 +241,17 @@ def main():
                 native_rgb(window, geometry.width, geometry.height, local))
             window.set_input_focus(X.RevertToParent, X.CurrentTime)
             local.sync()
+            wm_ready = remote.intern_atom('_NET_SUPPORTING_WM_CHECK')
+            wait(lambda: remote_root.get_full_property(wm_ready, X.AnyPropertyType),
+                 app, 'Window Maker on the empty desktop')
+
+            def find_xterm():
+                return managed_window(lambda candidate: candidate.get_wm_class() == ('xterm', 'XTerm'))
+
+            assert not find_xterm(), 'Desktop opened an unsolicited xterm'
+            press(remote, 'F9', 'Control_L')
+            remote.sync()
+            xterm = wait(find_xterm, app, 'xterm opened from Window Maker')
             canvas = remote_root.get_geometry()
             announcement = rb'\x1b\[=1;(\d+);(\d+);(\d+);(\d+)t'
             initial = wait(lambda: re.search(announcement, record.read_bytes()), app, 'Xsixel resize support')
@@ -451,6 +463,14 @@ def main():
             xtest.fake_input(local, X.ButtonRelease, detail=1)
             local.sync()
             send_keys(('e', 'x', 'i', 't', 'Return'))
+            wait(lambda: not managed_window(lambda candidate: candidate.id == xterm.id),
+                 app, 'xterm exit')
+            offset = record.stat().st_size
+            resize_view(800, 600)
+            wait_for_resize(800, 600, offset)
+            assert not find_xterm(), 'An extra xterm remained after closing the test terminal'
+            press(remote, 'F10', 'Control_L')
+            remote.sync()
             assert app.wait(timeout=10) == 0, (evidence / 'client.log').read_text()
             assert b'exit\r' in re.sub(frame_marker, b'', replies.read_bytes())
             assert b'wmaker stderr fixture' not in record.read_bytes()
