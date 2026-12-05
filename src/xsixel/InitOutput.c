@@ -317,10 +317,9 @@ InitOutput(int argc, char **argv)
 {
     int width, height;
 
+    xsixelOpen(&width, &height);
     if (!monitorResolution)
         monitorResolution = 96;
-
-    xsixelOpen(&width, &height);
     if (framebuffer && (width != fbWidth || height != fbHeight))
         FatalError("Terminal size changed. Restart Xsixel to resize the display.\n");
     fbWidth = width;

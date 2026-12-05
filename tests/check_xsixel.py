@@ -142,7 +142,7 @@ def main():
             number = root / 'local-display'
             with number.open('wb') as fd, (evidence / 'xvfb.log').open('wb') as log:
                 xvfb = subprocess.Popen(['Xvfb', '-displayfd', str(fd.fileno()), '-screen', '0',
-                                         '1200x900x24', '-nolisten', 'tcp', '-ac'],
+                                         '3840x2160x24', '-nolisten', 'tcp', '-ac'],
                                         pass_fds=[fd.fileno()], stdout=log, stderr=log)
             local_display = ':' + wait(lambda: number.read_text().strip(), xvfb, 'Xvfb')
             local = display.Display(local_display)
@@ -228,11 +228,8 @@ def main():
             xterm = wait(lambda: managed_window(lambda candidate: candidate.get_wm_class() == ('xterm', 'XTerm')),
                          app, 'Window Maker managing the remote xterm')
             wait(lambda: b'wmaker stderr fixture' in diagnostics.read_bytes(), app, 'Window Maker stderr')
-            def rendered_stream():
-                data = record.read_bytes().partition(b'\x1b[?1003h')[2]
-                return re.search(rb'\x1bP[0-9;]*q[^\x1b]*\x1b\\', data)
-
-            wait(rendered_stream, app, 'complete SIXEL frame')
+            rgb_frame = rb'\x1bP=1;0;0;\d+;\d+;\d+r[A-Za-z0-9+/]+\x1b\\'
+            wait(lambda: re.search(rgb_frame, record.read_bytes()), app, 'complete RGB desktop')
             frame_marker = rb'\x1b\[=[1-9][0-9]*n'
             marker = wait(lambda: re.search(frame_marker, record.read_bytes()),
                           app, 'numbered Xsixel frame')
@@ -248,13 +245,19 @@ def main():
             initial = wait(lambda: re.search(announcement, record.read_bytes()), app, 'Xsixel resize support')
             pixel_width, pixel_height, columns, rows = map(int, initial.groups())
             assert (pixel_width, pixel_height) == (canvas.width, canvas.height)
+            dpi_reply = re.search(rb'\x1b\[=1;(\d+)u', replies.read_bytes())
+            assert dpi_reply, 'Missing client DPI reply'
+            dpi = int(dpi_reply[1])
+            assert abs(remote.screen().width_in_mms - pixel_width * 25.4 / dpi) <= 1
             cell_width, cell_height = pixel_width // columns, pixel_height // rows
 
             def resize_view(width, height):
                 window.configure(x=0, y=0, width=width, height=height)
                 local.sync()
                 assert (window.get_geometry().width, window.get_geometry().height) == (width, height)
-                if width * canvas.height > height * canvas.width:
+                if 0 <= width - canvas.width < cell_width and 0 <= height - canvas.height < cell_height:
+                    view_width, view_height = canvas.width, canvas.height
+                elif width * canvas.height > height * canvas.width:
                     view_width, view_height = height * canvas.width // canvas.height, height
                 else:
                     view_width, view_height = width, width * canvas.height // canvas.width
@@ -265,13 +268,13 @@ def main():
 
                 def complete():
                     data = record.read_bytes()[offset:]
-                    match = re.search(announcement + rb'\x1b\[\?80h\x1b\[H\x1bP[0-9;]*q[^\x1b]*\x1b\\', data)
+                    match = re.search(announcement + rgb_frame, data)
                     size = remote_root.get_geometry()
                     if match and tuple(map(int, match.groups()[:2])) == want and (size.width, size.height) == want:
                         assert len(re.findall(announcement, data)) == 1, 'Expected one settled resize'
                         return size
 
-                return wait(complete, app, 'new X11 geometry and full SIXEL frame')
+                return wait(complete, app, 'new X11 geometry and full RGB frame')
 
             def local_point(view, x, y):
                 _, _, left, top, width, height = view
@@ -311,15 +314,30 @@ def main():
             cursor = bitmap.create_cursor(bitmap, (65535, 65535, 65535), (0, 0, 0), 3, 5)
             overlay = remote_root.create_window(
                 0, 0, canvas.width, canvas.height, 0, remote.screen().root_depth,
-                background_pixel=0xff0000, override_redirect=True, cursor=cursor,
+                background_pixel=0x123456, override_redirect=True, cursor=cursor,
                 event_mask=X.ButtonPressMask | X.ButtonReleaseMask)
             overlay.map()
             overlay.configure(stack_mode=X.Above)
             remote.sync()
             center_x, center_y = local_point(initial_view, canvas.width // 2, canvas.height // 2)
             center = 3 * (center_y * geometry.width + center_x)
-            wait(lambda: native_rgb(window, geometry.width, geometry.height, local)[center:center + 3] == b'\xff\0\0',
-                 app, 'cursor test window rendered')
+            wait(lambda: native_rgb(window, geometry.width, geometry.height, local)[center:center + 3] == b'\x12\x34\x56',
+                 app, 'exact X11 RGB on the SDL window')
+            # Adjacent one-pixel samples catch both quantization and resampling.
+            ramp = [((i & 255) << 16) | ((i >> 8) << 8) | (255 - (i & 255)) for i in range(513)]
+            gc = overlay.create_gc()
+            for x, color in enumerate(ramp, 8):
+                gc.change(foreground=color)
+                overlay.fill_rectangle(gc, x, 12, 1, 1)
+            gc.free()
+            remote.sync()
+            x, y = local_point(initial_view, 8, 12)
+            start = 3 * (y * geometry.width + x)
+            samples = b''.join(color.to_bytes(3, 'big') for color in ramp)
+            wait(lambda: native_rgb(window, geometry.width, geometry.height, local)[start:start + len(samples)] == samples,
+                 app, '513 distinct adjacent RGB pixels match X11 byte for byte')
+            replay = root / 'ramp.bin'
+            replay.write_bytes(record.read_bytes())
             wait(lambda: (native_cursor().xhot, native_cursor().yhot) == (3, 5), app,
                  'remote cursor hotspot installed in the native cursor')
             size = record.stat().st_size
@@ -411,10 +429,14 @@ def main():
 
             proof = wait(confirmation_pixels, app, 'Xsixel-ready pixels rendered by sixel-client')
             png(evidence / 'xsixel-confirmation.png', width, height, proof)
-            assert b'\x1b[?80l' in record.read_bytes()[patch_start:], 'Expected a positioned SIXEL update'
+            patches = re.findall(rb'\x1bP=1;(\d+);(\d+);(\d+);(\d+);\d+r', record.read_bytes()[patch_start:])
+            assert any(int(w) < canvas.width or int(h) < canvas.height for _, _, w, h in patches), 'Expected RGB damage'
             print('Xsixel confirmation: remote xmessage ran on the new DISPLAY and painted in the SIXEL window',
                   flush=True)
             wait(lambda: not find_probe(), app, 'xmessage exit', timeout=12)
+            offset = record.stat().st_size
+            resize_view(3840, 2160)
+            canvas = wait_for_resize(3840, 2160, offset)
             offset = record.stat().st_size
             resize_view(630, 468)
             canvas = wait_for_resize(630, 468, offset)
@@ -436,6 +458,13 @@ def main():
             assert not staging.exists(), 'Remote upload staging survived session exit'
             assert installed.read_bytes() == expected, 'Installed binary did not persist'
             commands.rename(root / 'cli-commands.log')
+
+            app = subprocess.Popen([client, '--replay', replay, '--size', '800x600'], env=env)
+            playback = wait(lambda: next(iter(terminal_windows(local)), None), app, 'RGB replay window')
+            wait(lambda: native_rgb(playback, geometry.width, geometry.height, local)[start:start + len(samples)] == samples,
+                 app, 'recorded RGB samples survive local playback')
+            close(local, playback)
+            assert app.wait(timeout=5) == 0
 
             with (evidence / 'gui.log').open('wb') as log:
                 gui = subprocess.Popen([client], env=env, stdout=log, stderr=log)

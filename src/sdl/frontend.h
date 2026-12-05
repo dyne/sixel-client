@@ -19,6 +19,7 @@ typedef struct {
 st_window *st_window_create(int width, int height, const char *font, st_vt_output output, void *user,
                             bool xsixel);
 void st_window_destroy(st_window *window);
+void st_window_enable_replay(st_window *window);
 int st_window_feed(st_window *window, const void *bytes, size_t length);
 bool st_window_event(st_window *window, SDL_Event *event);
 bool st_window_present(st_window *window);

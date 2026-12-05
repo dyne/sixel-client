@@ -7,7 +7,8 @@ terminal input encoding. The SDL3 desktop client replays local VT files with
 text, graphics and input. Launch it without arguments to open the SSH
 connection form. It can start an interactive shell or run a command using a
 private key and an enrolled host key. Builds with an embedded Xsixel can also
-open a remote X11 session in the SIXEL window. See [SSH setup](docs/ssh.md).
+open a remote X11 session. Matched clients and servers negotiate lossless
+24-bit RGB and use the window's drawable pixels for HiDPI rendering. See [SSH setup](docs/ssh.md).
 The [Linux desktop workflow](docs/linux-workflow.md) and
 [Linux bundle recipe](docs/linux-delivery.md) cover si and Xsixel/Window Maker.
 
@@ -15,7 +16,7 @@ The `sixel-core` static library uses only the C runtime, with no X11, Xt, SDL or
 network dependency. Its per-session API exposes explicit cursor, scroll and
 damage callbacks and composes indexed graphic layers into caller-owned RGB
 pixels. See [decoder API and provenance](docs/decoder-provenance.md).
-The `sixel-vt` library also uses only the C runtime. It exposes a text grid and
+The `sixel-vt` library uses zlib for managed RGB updates. It exposes a text grid and
 RGB composition with a caller-supplied glyph painter; see the
 [supported VT subset and replay contract](docs/vt-host.md).
 

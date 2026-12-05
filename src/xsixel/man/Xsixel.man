@@ -57,6 +57,11 @@ The default, fixed, uses the xterm 256-color palette.
 Adaptive chooses up to 256 colors from each frame.
 High uses 15-bit SIXEL encoding, which can use up to 32768 colors in a frame
 on terminals that preserve previously drawn pixels when palette entries change.
+.TP
+.B \-rgb24
+Ask sixel-client for lossless 24-bit RGB updates and its preferred DPI.
+Without a positive reply, use the selected SIXEL color mode.
+An explicit \-dpi setting takes precedence.
 .SH EXAMPLE
 In the terminal where the display should appear, choose an unused display
 number, create its cookie, and launch Xsixel:

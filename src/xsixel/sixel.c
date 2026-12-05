@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include <dix-config.h>
 #include "xsixel.h"
+#include "globals.h"
 #include "dix/input_priv.h"
 #include "dix/inpututils_priv.h"
 #include "inputstr.h"
@@ -122,6 +123,9 @@ probeTerminal(struct winsize *ws)
     char reply[256];
 
     cellWidth = cellHeight = 0;
+    xsixelRGB = FALSE;
+    if (xsixelProbeRGB)
+        fputs("\033[=1u", stdout);
     Bool wantCell = xsixelWantsCellSize() &&
         (!haveSize || ws->ws_xpixel % cols || ws->ws_ypixel % rows);
     if (wantCell)
@@ -137,7 +141,14 @@ probeTerminal(struct winsize *ws)
         unsigned int h, w;
         int consumed = 0;
 
-        if (deviceAttributes(reply, &sixel)) {
+        if (xsixelProbeRGB && sscanf(reply, "=1;%5uu%n", &h, &consumed) == 1 &&
+            consumed == strlen(reply) && h >= 48 && h <= 768 &&
+            ws->ws_xpixel <= XSIXEL_MAX_WIDTH && ws->ws_ypixel <= XSIXEL_MAX_HEIGHT) {
+            xsixelRGB = TRUE;
+            if (!monitorResolution)
+                monitorResolution = h;
+        }
+        else if (deviceAttributes(reply, &sixel)) {
             haveDA = TRUE;
             if (!sixel)
                 break;
@@ -208,6 +219,8 @@ xsixelOpen(int *screenWidth, int *screenHeight)
     probeTerminal(&ws);
     width = ws.ws_xpixel ? ws.ws_xpixel : ws.ws_col * 8;
     height = ws.ws_ypixel ? ws.ws_ypixel : ws.ws_row * 16;
+    if (width > XSIXEL_MAX_WIDTH || height > XSIXEL_MAX_HEIGHT)
+        xsixelRGB = FALSE;
     if (width < 1 || height < 1 || width > 16384 || height > 16384 ||
         (size_t)width * height > 64 * 1024 * 1024)
         FatalError("Unsupported SIXEL terminal dimensions %d x %d\n", width, height);

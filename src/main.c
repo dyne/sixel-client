@@ -229,6 +229,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
         goto cleanup;
     }
     SDL_Window *native = st_window_native(window);
+    if (input) st_window_enable_replay(window);
     if (gui) {
         SDL_SetWindowTitle(native, "sixel-client | Resolving host");
         if (!st_window_present(window)) {

@@ -14,7 +14,8 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-xsixel.sh" "${xsixel_compiler}" "${xsixel_output}"
     DEPENDS tools/build-xsixel.sh tools/static-sources.txt tools/xsixel-sources.txt
       src/xsixel/InitInput.c src/xsixel/InitOutput.c src/xsixel/present.c
-      src/xsixel/sixel.c src/xsixel/xsixel.h src/xsixel/meson.build src/xsixel/man/Xsixel.man
+      src/xsixel/sixel.c src/xsixel/xsixel.h src/xsixel/rgb24.c src/xsixel/rgb24.h
+      src/xsixel/meson.build src/xsixel/man/Xsixel.man
     USES_TERMINAL VERBATIM)
   add_custom_target(xsixel DEPENDS "${xsixel_output}")
 endif()
@@ -34,7 +35,8 @@ target_include_directories(sixel-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(sixel-core PUBLIC c_std_11)
 target_compile_options(sixel-core PRIVATE ${sixel_warnings})
 add_library(sixel-vt STATIC src/vt/vt.c)
-target_link_libraries(sixel-vt PUBLIC sixel-core)
+find_package(ZLIB 1.2.9 REQUIRED)
+target_link_libraries(sixel-vt PUBLIC sixel-core PRIVATE ZLIB::ZLIB)
 target_compile_options(sixel-vt PRIVATE ${sixel_warnings})
 option(SIXEL_SANITIZERS "Instrument headless targets with ASan and UBSan" OFF)
 if(SIXEL_SANITIZERS)

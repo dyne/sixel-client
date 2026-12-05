@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "frontend.h"
+#include "xsixel/rgb24.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #include <math.h>
 #include <stdio.h>
@@ -91,14 +92,28 @@ static SDL_FRect fit_viewport(int width, int height, int canvas_width, int canva
                        fitted_width, fitted_height};
 }
 
-static st_window_size xsixel_size(int width, int height, int cw, int ch)
+static st_window_size xsixel_size(int width, int height, int cw, int ch, bool rgb)
 {
-    if (width > MAX_SIXEL_WIDTH || height > MAX_SIXEL_HEIGHT) {
-        SDL_FRect bounds = fit_viewport(MAX_SIXEL_WIDTH, MAX_SIXEL_HEIGHT, width, height);
+    int max_width = rgb ? XSIXEL_RGB_LIMIT : MAX_SIXEL_WIDTH;
+    int max_height = rgb ? XSIXEL_RGB_LIMIT : MAX_SIXEL_HEIGHT;
+    if (width > max_width || height > max_height) {
+        SDL_FRect bounds = fit_viewport(max_width, max_height, width, height);
         width = (int)bounds.w;
         height = (int)bounds.h;
     }
     return (st_window_size){width / cw * cw, height / ch * ch, height / ch, width / cw};
+}
+
+static SDL_FRect desktop_viewport(int width, int height, int canvas_width, int canvas_height,
+                                  int cw, int ch)
+{
+    /* Whole terminal cells can leave a narrow border. Keep each X pixel on
+     * one drawable pixel once the canvas fits, including that final cell. */
+    if (width >= canvas_width && width - canvas_width < cw &&
+        height >= canvas_height && height - canvas_height < ch)
+        return (SDL_FRect){(width - canvas_width) / 2, (height - canvas_height) / 2,
+                           canvas_width, canvas_height};
+    return fit_viewport(width, height, canvas_width, canvas_height);
 }
 
 static bool geometry(st_window *w,bool unavailable)
@@ -116,7 +131,8 @@ static bool geometry(st_window *w,bool unavailable)
         w->drawable_width = width;
         w->drawable_height = height;
         /* Fit the old canvas while the server is still drawing at its old size. */
-        w->viewport = fit_viewport(width, height, w->stats.width, w->stats.height);
+        w->viewport = desktop_viewport(width, height, w->stats.width, w->stats.height,
+                                       w->stats.cell_width, w->stats.cell_height);
         SDL_GetWindowSize(w->window,&w->stats.window_width,&w->stats.window_height);
         w->stats.pixel_density=SDL_GetWindowPixelDensity(w->window);
         w->stats.presentation_suspended=0;
@@ -136,7 +152,7 @@ static bool geometry(st_window *w,bool unavailable)
     if(cw<1||ch<1||cw>128||ch>128)return SDL_SetError("Font cell outside supported range");
     w->drawable_width = width;
     w->drawable_height = height;
-    st_window_size size = w->xsixel ? xsixel_size(width, height, cw, ch) :
+    st_window_size size = w->xsixel ? xsixel_size(width, height, cw, ch, false) :
                                      (st_window_size){width, height, height/ch, width/cw};
     int cols=size.columns,rows=size.rows;
     if(cols<1||rows<1){
@@ -151,7 +167,7 @@ static bool geometry(st_window *w,bool unavailable)
         width = size.width;
         height = size.height;
         w->pty_size = size;
-        w->viewport = fit_viewport(w->drawable_width, w->drawable_height, width, height);
+        w->viewport = desktop_viewport(w->drawable_width, w->drawable_height, width, height, cw, ch);
     }
     Uint8 *rgb=calloc((size_t)width*height,3);if(!rgb)return SDL_SetError("Framebuffer allocation failed");
     st_sixel_config config={rows,cols,cw,ch,256,0,0,0};
@@ -204,6 +220,7 @@ st_window *st_window_create(int width,int height,const char *font,st_vt_output o
         goto fail;
     }
     if(xsixel){
+        st_vt_enable_rgb24(w->vt, (int)lroundf(96.f * w->stats.display_scale));
         st_vt_enable_xsixel_resize(w->vt);
         st_vt_enable_xsixel_frame_acks(w->vt);
     }
@@ -225,6 +242,11 @@ static bool canvas_resize_pending(const st_window *w)
     return w->pty_size.width != w->stats.width || w->pty_size.height != w->stats.height;
 }
 
+void st_window_enable_replay(st_window *w)
+{
+    st_vt_enable_rgb24_replay(w->vt, (int)lroundf(96.f * w->stats.display_scale));
+}
+
 st_window_size st_window_pty_size(st_window *w)
 {
     if (!w->xsixel)
@@ -232,7 +254,7 @@ st_window_size st_window_pty_size(st_window *w)
     if (!canvas_resize_pending(w) && !w->stats.presentation_suspended && !w->pressed_buttons &&
         st_vt_xsixel_resize_state(w->vt) == ST_VT_RESIZE_READY && SDL_GetTicks() >= w->resize_after) {
         st_window_size size = xsixel_size(w->drawable_width, w->drawable_height,
-                                         w->stats.cell_width, w->stats.cell_height);
+                                         w->stats.cell_width, w->stats.cell_height, st_vt_rgb24_pixels(w->vt) != NULL);
         if ((size.width != w->stats.width || size.height != w->stats.height) &&
             !st_vt_request_xsixel_resize(w->vt, size.rows, size.columns))
             w->pty_size = size;
@@ -245,7 +267,20 @@ int st_window_feed(st_window *w,const void *bytes,size_t length)
     if(!w)return ST_SIXEL_INVALID;
     w->stats.host_bytes += length;
     int result = st_vt_feed(w->vt, bytes, length);
-    if (result || !w->xsixel || !canvas_resize_pending(w) ||
+    const st_sixel_config *recorded = st_vt_recorded_geometry(w->vt);
+    if (recorded) {
+        if (!w->xsixel)
+            w->viewport = desktop_viewport(w->drawable_width, w->drawable_height,
+                                           w->stats.width, w->stats.height,
+                                           w->stats.cell_width, w->stats.cell_height);
+        w->xsixel = true;
+        w->pty_size = (st_window_size){recorded->columns * recorded->cell_width,
+                                      recorded->rows * recorded->cell_height,
+                                      recorded->rows, recorded->columns};
+    }
+    bool new_grid = recorded && (w->stats.rows != recorded->rows || w->stats.columns != recorded->columns ||
+                                 w->stats.origin_x || w->stats.origin_y);
+    if (result || !w->xsixel || (!canvas_resize_pending(w) && !new_grid) ||
         st_vt_xsixel_resize_state(w->vt) != ST_VT_RESIZE_READY || st_vt_sixel_in_progress(w->vt))
         return result;
 
@@ -258,7 +293,11 @@ int st_window_feed(st_window *w,const void *bytes,size_t length)
     w->stats.height = size.height;
     w->stats.rows = size.rows;
     w->stats.columns = size.columns;
-    w->viewport = fit_viewport(w->drawable_width, w->drawable_height, size.width, size.height);
+    w->stats.cell_width = size.width / size.columns;
+    w->stats.cell_height = size.height / size.rows;
+    w->stats.origin_x = w->stats.origin_y = 0;
+    w->viewport = desktop_viewport(w->drawable_width, w->drawable_height, size.width, size.height,
+                                   w->stats.cell_width, w->stats.cell_height);
     w->dirty = (SDL_Rect){0};
     w->refresh_hover = true;
     return st_window_recreate(w) ? ST_SIXEL_OK : ST_SIXEL_NOMEM;
@@ -391,6 +430,15 @@ bool st_window_event(st_window *w,SDL_Event *e)
 static bool compose(st_window *w)
 {
     size_t stride=(size_t)w->stats.width*3;
+    const uint8_t *pixels = st_vt_rgb24_pixels(w->vt);
+    if (pixels && w->xsixel) {
+        SDL_Rect r = w->dirty;
+        for (int y = r.y; y < r.y + r.h; ++y) {
+            size_t offset = (size_t)y * stride + r.x * 3;
+            memcpy(w->rgb + offset, pixels + offset, (size_t)r.w * 3);
+        }
+        return true;
+    }
     if(st_vt_render_rgb(w->vt,w->rgb+(size_t)w->stats.origin_y*stride+w->stats.origin_x*3,stride,paint,w)||w->failed)return false;
     st_vt_state state;st_vt_get_state(w->vt,&state);
     if(state.cursor_visible&&w->cursor_on){
@@ -414,6 +462,7 @@ bool st_window_present(st_window *w)
     /* Leave the preceding desktop frame visible until the next complete
      * rectangle arrives. Incomplete SIXEL bands can flash their background. */
     bool incomplete = w->xsixel && (st_vt_sixel_in_progress(w->vt) ||
+        st_vt_xsixel_resize_state(w->vt) == ST_VT_RESIZE_REDRAW ||
         (canvas_resize_pending(w) && st_vt_xsixel_resize_state(w->vt) != ST_VT_RESIZE_REQUESTED));
     st_sixel_rect dirty;
     if(!incomplete&&st_vt_take_damage(w->vt,&dirty))
@@ -436,6 +485,7 @@ bool st_window_present(st_window *w)
 }
 void st_window_blink(st_window *w)
 {
+    if (st_vt_rgb24_pixels(w->vt)) return;
     st_vt_state s;st_vt_get_state(w->vt,&s);w->cursor_on=!w->cursor_on;
     if(s.cursor_visible)mark(w,(SDL_Rect){w->stats.origin_x+s.column*w->stats.cell_width,w->stats.origin_y+s.row*w->stats.cell_height,w->stats.cell_width,w->stats.cell_height});
 }

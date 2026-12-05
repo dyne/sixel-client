@@ -108,8 +108,55 @@ static void xsixel_frame_acknowledgements(void)
     st_vt_destroy(t);
 }
 
+static void xsixel_rgb24(void)
+{
+    sink out = {0};
+    st_sixel_config config = {2, 3, 1, 1, 256, 24, 24, 1024 * 1024};
+    st_vt *t = st_vt_create(&config, emit, &out);
+    CHECK(t);
+    const char *frame = "\033P=1;0;0;3;2;26reJxjYGRiZmFlY+fg5OLm4eXjFxAEAAPbAJo\033\\";
+    const char *patch = "\033P=1;2;1;1;1;11reJz71/gBAATvAnA\033\\";
+    feed(t, "\033[=1u");
+    feed(t, frame);
+    expect(&out, "");
+    CHECK(!st_vt_rgb24_pixels(t));
+    st_vt_enable_rgb24(t, 192);
+    st_vt_enable_xsixel_frame_acks(t);
+    feed(t, "\033[=1u");
+    expect(&out, "\033[=1;192u");
+    feed(t, patch);  /* A patch needs a full framebuffer at the current size. */
+    CHECK(!st_vt_rgb24_pixels(t));
+    for (size_t i = 0; frame[i]; ++i) CHECK(!st_vt_feed(t, frame + i, 1));
+    feed(t, "\033[=7n");
+    expect(&out, "\033[=7n");
+    unsigned char pixels[18];
+    CHECK(!st_vt_render_rgb(t, pixels, 9, NULL, NULL));
+    for (unsigned i = 0; i < sizeof(pixels); ++i) CHECK(pixels[i] == i);
+    st_sixel_rect r;
+    CHECK(st_vt_take_damage(t, &r));
+    CHECK(!st_vt_feed(t, patch, strlen(patch) - 1));
+    CHECK(st_vt_sixel_in_progress(t));
+    CHECK(st_vt_rgb24_pixels(t)[15] == 15 && !st_vt_take_damage(t, &r));
+    feed(t, "\\");
+    CHECK(st_vt_take_damage(t, &r) && r.x == 2 && r.y == 1 && r.width == 1 && r.height == 1);
+    CHECK(!memcmp(st_vt_rgb24_pixels(t), pixels, 15));
+    CHECK(!memcmp(st_vt_rgb24_pixels(t) + 15, "\xfe\x81\xf0", 3));
+    feed(t, "\033P=1;0;0;1;1;11reJz71/\030\033[=8n"); /* Cancel. */
+    feed(t, "\033P=1;0;0;1;1;11reJz71/gBAATvAnB\033\\\033[=9n"); /* Invalid padding bits. */
+    feed(t, "\033P=1;0;0;1;1;11reJz71/gBAATvAAA\033\\\033[=10n"); /* Invalid checksum. */
+    feed(t, "\033P=1;3;1;1;1;11reJz71/gBAATvAnA\033\\\033[=11n"); /* Outside viewport. */
+    expect(&out, "");
+    CHECK(!st_vt_take_damage(t, &r));
+    /* A valid stream of stored DEFLATE blocks exceeds stock zlib's encoder
+     * bound. Other zlib implementations can also produce larger streams. */
+    feed(t, "\033P=1;0;0;1;1;34reAEAAAD//wAAAP//AAAA//8AAAD//wEDAPz//oHwBO8CcA\033\\");
+    CHECK(!memcmp(st_vt_rgb24_pixels(t), "\xfe\x81\xf0", 3));
+    st_vt_destroy(t);
+}
+
 int main(void)
 {
+    xsixel_rgb24();
     pointer_packets();
     xsixel_resize_packets();
     xsixel_frame_acknowledgements();

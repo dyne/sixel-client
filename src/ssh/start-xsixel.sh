@@ -41,6 +41,9 @@ case $help in
     *'-localcursor '*) set -- "$@" -localcursor ;;
 esac
 case $help in
+    *'-rgb24 '*) set -- "$@" -rgb24 ;;
+esac
+case $help in
     *'-frame-acks '*) set -- "$@" -frame-acks ;;
 esac
 exec 3<&0

@@ -51,9 +51,20 @@ Unknown CSI functions are consumed through their final byte. Unsupported DCS,
 OSC, APC, PM and SOS payloads are discarded through ST; OSC also accepts BEL.
 Termbox2's charset/keypad and title-stack entry/exit controls are consumed.
 DEC 1015 is handled even though the gallery subsequently selects SGR 1006.
-Control-string length does not grow parser storage. SIXEL allocation and numeric
+Unsupported control strings use constant parser storage. SIXEL allocation and numeric
 limits remain those of the core. On a decoder error `feed` returns its error
 and consumes the remaining string through cancellation/ST before recovery.
+
+Managed Xsixel sends `CSI = 1 u` before its startup device query. An opted-in
+client replies `CSI = 1 ; dpi u`. Version 1 accepts
+`DCS = 1 ; x ; y ; width ; height ; compressedBytes r payload ST`.
+Coordinates are zero-based drawable pixels. The payload is unpadded base64 of
+a single zlib stream containing packed RGB888 rows, top to bottom. A rectangle
+must fit the current canvas (each axis at most 4096 pixels). Its compressed
+length is bounded by the raw byte count plus one quarter of that count and
+128 bytes. Both peers use this wire limit across zlib implementations. The receiver checks the
+terminator, checksum and both lengths before committing any pixels or sending
+a frame acknowledgement. Each new canvas starts with a full rectangle.
 
 ## Composition and damage
 
