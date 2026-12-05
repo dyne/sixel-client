@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
+#include "rgb24.h"
 #include "scrnintstr.h"
 #include "input.h"
 
@@ -12,7 +13,8 @@ Bool xsixelUsesLocalCursor(void);
 Bool xsixelUsesAutoResize(void);
 Bool xsixelUsesFrameAcks(void);
 void xsixelAcknowledgeFrame(ScreenPtr screen, unsigned id);
-enum { XSIXEL_MAX_WIDTH = 2048, XSIXEL_MAX_HEIGHT = 1024 };
+extern Bool xsixelProbeRGB, xsixelRGB;
+enum { XSIXEL_MAX_WIDTH = XSIXEL_RGB_LIMIT, XSIXEL_MAX_HEIGHT = XSIXEL_RGB_LIMIT };
 Bool xsixelResizeScreen(int width, int height, int cols, int rows);
 void xsixelResizeOutput(ScreenPtr screen, int width, int height, int cols, int rows);
 void xsixelQueueCursor(ScreenPtr screen, CursorPtr cursor);

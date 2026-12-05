@@ -130,8 +130,19 @@ the client window, the last desktop frame scales to fit. After 250 ms without
 a size change, the client updates the PTY and Xsixel resizes the live display
 through RandR. The same X11 session stays open. The client switches the canvas
 and pointer coordinates together after it receives a complete frame at the new
-size. The resolution stays aligned to whole cells, within 2048 × 1024 pixels.
+size. With a matching server, the client transmits its preferred X11 DPI at
+startup (96 times the SDL display scale) and requests a desktop up to
+4096 × 4096 drawable pixels. The desktop uses whole terminal cells. Once it
+fits, each X11 pixel occupies one drawable pixel, with unused edge pixels
+forming a narrow border. Larger windows scale to fit. Connections using
+ordinary SIXEL retain the 2048 × 1024 pixel canvas limit.
 With a server that lacks live resize, the client scales the initial canvas.
+
+The managed launcher enables `-rgb24` when the server supports it. Xsixel
+asks the client for RGB version 1 support and falls back to SIXEL without
+a reply. After negotiation, updates carry zlib-compressed, lossless RGB888
+rectangles. The first update at each size covers the entire canvas. Later
+updates use the exact pixel bounds of the changed region.
 
 Xsixel caps desktop updates at 30 per second and combines changed rectangles
 between updates. In managed sessions, sixel-client acknowledges each update

@@ -3,14 +3,16 @@
  * button.c and graphics.c (see docs/vt-host.md). No xterm source copied here.
  */
 #include "vt.h"
+#include "xsixel/rgb24.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
 #define MAX(a,b) ((a) > (b) ? (a) : (b))
-enum { GROUND, ESCAPE, CSI, DCS, SIXEL, SIXEL_ESC, STRING, STRING_ESC, CHARSET, POINTER, POINTER_ESC };
+enum { GROUND, ESCAPE, CSI, DCS, SIXEL, SIXEL_ESC, STRING, STRING_ESC, CHARSET, POINTER, POINTER_ESC, RGB24, RGB24_ESC };
 enum { MAX_POINTER_SIZE = 128 };
 typedef struct {
     st_vt_pointer_handler handler;
@@ -27,6 +29,7 @@ typedef struct {
     struct st_vt *vt;
     st_sixel *sixel;
     st_vt_cell *cells;
+    unsigned char *rgb;
     cursor pen, saved;
 } screen;
 struct st_vt {
@@ -44,6 +47,10 @@ struct st_vt {
     uint64_t sixel_bytes;
     pointer_message *pointer;
     int frame_acks, frame_decoded;
+    int rgb_dpi, rgb_negotiated, replay;
+    unsigned char *compressed;
+    size_t compressed_used;
+    unsigned bits, bit_count;
     st_vt_resize_state resize_state;
     int resize_rows, resize_columns;
     st_sixel_rect dirty;
@@ -86,6 +93,10 @@ static void clear_cells(screen *s, size_t start, size_t count)
 static void erase(st_vt *t, int row, int col, int rows, int cols)
 {
     screen *s = t->active;
+    if (rows == t->config.rows && cols == t->config.columns) {
+        free(s->rgb);
+        s->rgb = NULL;
+    }
     for (int y = row; y < row + rows; ++y)
         clear_cells(s, (size_t)y * t->config.columns + col, (size_t)cols);
     st_sixel_rect r = cells_rect(t, row, col, rows, cols);
@@ -164,7 +175,12 @@ st_vt *st_vt_create(const st_sixel_config *config, st_vt_output out, void *user)
 void st_vt_destroy(st_vt *t)
 {
     if (!t) return;
-    for (int i = 0; i < 2; ++i) { st_sixel_destroy(t->screens[i].sixel); free(t->screens[i].cells); }
+    for (int i = 0; i < 2; ++i) {
+        st_sixel_destroy(t->screens[i].sixel);
+        free(t->screens[i].cells);
+        free(t->screens[i].rgb);
+    }
+    free(t->compressed);
     free(t->pointer);
     free(t);
 }
@@ -197,6 +213,8 @@ int st_vt_resize(st_vt *t, int rows, int cols, int cw, int ch)
     }
     for (int i = 0; i < 2; ++i) {
         screen *s = &t->screens[i]; free(s->cells); s->cells = cells[i];
+        free(s->rgb);
+        s->rgb = NULL;
         s->pen.row = MIN(s->pen.row,rows-1); s->pen.column = MIN(s->pen.column,cols-1); s->pen.wrap = 0;
         s->saved.row = MIN(s->saved.row,rows-1); s->saved.column = MIN(s->saved.column,cols-1); s->saved.wrap = 0;
         st_sixel_resize(s->sixel,rows,cols,cw,ch);
@@ -289,6 +307,8 @@ static void set_mode(st_vt *t, int mode, int on)
             t->active->pen = t->screens[0].pen;
             t->active->pen.row = t->active->pen.column = t->active->pen.wrap = 0;
             clear_cells(t->active, 0, (size_t)t->config.rows * t->config.columns);
+            free(t->active->rgb);
+            t->active->rgb = NULL;
             st_sixel_clear(t->active->sixel);
         } else if (!on && t->active == &t->screens[1]) {
             t->active = &t->screens[0]; t->active->pen = t->active->saved;
@@ -334,7 +354,12 @@ static void csi(st_vt *t, int final)
     cursor *p = &t->active->pen;
     int n = t->params[0], first = n ? n : 1;
     if (t->invalid) return;
-    if (t->prefix == '=' && !t->intermediate && final == 'n') {
+    if (t->prefix == '=' && !t->intermediate && final == 'u' && !t->count && n == 1) {
+        if (t->rgb_dpi) {
+            t->rgb_negotiated = 1;
+            reply(t, "\033[=1;%du", t->rgb_dpi, 0);
+        }
+    } else if (t->prefix == '=' && !t->intermediate && final == 'n') {
         if (t->frame_acks && t->frame_decoded && !t->count && n > 0 && n <= 999999) {
             t->frame_decoded = 0;
             reply(t, "\033[=%dn", n, 0);
@@ -465,6 +490,27 @@ void st_vt_enable_xsixel_frame_acks(st_vt *t)
     t->frame_acks = 1;
 }
 
+void st_vt_enable_rgb24(st_vt *t, int dpi)
+{
+    t->rgb_dpi = MAX(48, MIN(768, dpi));
+}
+
+const uint8_t *st_vt_rgb24_pixels(const st_vt *t)
+{
+    return t ? t->active->rgb : NULL;
+}
+
+void st_vt_enable_rgb24_replay(st_vt *t, int dpi)
+{
+    st_vt_enable_rgb24(t, dpi);
+    t->replay = 1;
+}
+
+const st_sixel_config *st_vt_recorded_geometry(const st_vt *t)
+{
+    return t->replay && t->resize_state != ST_VT_RESIZE_OFF ? &t->config : NULL;
+}
+
 void st_vt_enable_xsixel_resize(st_vt *t)
 {
     t->resize_state = ST_VT_RESIZE_PROBE;
@@ -473,8 +519,8 @@ void st_vt_enable_xsixel_resize(st_vt *t)
 int st_vt_request_xsixel_resize(st_vt *t, int rows, int columns)
 {
     if (t->resize_state != ST_VT_RESIZE_READY || rows < 1 || columns < 1 ||
-        rows > t->config.max_height / t->config.cell_height ||
-        columns > t->config.max_width / t->config.cell_width)
+        rows > (t->active->rgb ? XSIXEL_RGB_LIMIT : t->config.max_height) / t->config.cell_height ||
+        columns > (t->active->rgb ? XSIXEL_RGB_LIMIT : t->config.max_width) / t->config.cell_width)
         return ST_SIXEL_INVALID;
     t->resize_rows = rows;
     t->resize_columns = columns;
@@ -516,6 +562,17 @@ static int xsixel_size(st_vt *t)
     int rows = t->params[4], columns = t->params[3];
     if (t->invalid || t->intermediate || t->count != 4 || t->params[0] != 1)
         return ST_SIXEL_OK;
+    if (t->replay && t->rgb_negotiated) {
+        int width = t->params[1], height = t->params[2];
+        if (width < 1 || height < 1 || width > XSIXEL_RGB_LIMIT || height > XSIXEL_RGB_LIMIT ||
+            rows < 1 || columns < 1 || rows > height || columns > width ||
+            rows * columns > 512 * 1024 || width % columns || height % rows)
+            return ST_SIXEL_OK;
+        int rc = st_vt_resize(t, rows, columns, width / columns, height / rows);
+        if (rc) return rc;
+        t->resize_state = ST_VT_RESIZE_REDRAW;
+        return ST_SIXEL_OK;
+    }
     if (t->resize_state == ST_VT_RESIZE_PROBE &&
         rows == t->config.rows && columns == t->config.columns &&
         t->params[1] == columns * t->config.cell_width && t->params[2] == rows * t->config.cell_height) {
@@ -549,6 +606,86 @@ static void finish_sixel(st_vt *t, screen *s)
     }
 }
 
+static int rgb_bounds(const st_vt *t)
+{
+    int x = t->params[1], y = t->params[2], w = t->params[3], h = t->params[4];
+    int width = t->config.columns * t->config.cell_width;
+    int height = t->config.rows * t->config.cell_height;
+    return width <= XSIXEL_RGB_LIMIT && height <= XSIXEL_RGB_LIMIT &&
+           w > 0 && h > 0 && x <= width - w && y <= height - h &&
+           (t->active->rgb || (w == width && h == height));
+}
+
+static void rgb_begin(st_vt *t)
+{
+    t->frame_decoded = 0;
+    t->parser = STRING;
+    t->string_bel = 0;
+    if (t->invalid || t->intermediate || t->count != 5 || t->params[0] != 1 ||
+        !rgb_bounds(t) || !t->params[5] ||
+        (size_t)t->params[5] > xsixel_rgb24_compressed_limit((size_t)t->params[3] * t->params[4] * 3))
+        return;
+    t->compressed = malloc((size_t)t->params[5]);
+    if (!t->compressed) { t->last_error = ST_SIXEL_NOMEM; return; }
+    t->compressed_used = t->bits = t->bit_count = 0;
+    t->parser = RGB24;
+}
+
+static void rgb_end(st_vt *t, int next)
+{
+    free(t->compressed);
+    t->compressed = NULL;
+    t->parser = next;
+}
+
+static void rgb_byte(st_vt *t, unsigned char c)
+{
+    unsigned digit;
+    if (c >= 'A' && c <= 'Z') digit = c - 'A';
+    else if (c >= 'a' && c <= 'z') digit = c - 'a' + 26;
+    else if (c >= '0' && c <= '9') digit = c - '0' + 52;
+    else if (c == '+') digit = 62;
+    else if (c == '/') digit = 63;
+    else { rgb_end(t, STRING); return; }
+    if (t->compressed_used == (size_t)t->params[5]) { rgb_end(t, STRING); return; }
+    t->bits = (t->bits << 6) | digit;
+    t->bit_count += 6;
+    if (t->bit_count >= 8) {
+        t->bit_count -= 8;
+        t->compressed[t->compressed_used++] = (unsigned char)(t->bits >> t->bit_count);
+        t->bits &= (1u << t->bit_count) - 1;
+    }
+}
+
+static void rgb_finish(st_vt *t)
+{
+    int x = t->params[1], y = t->params[2], w = t->params[3], h = t->params[4];
+    int width = t->config.columns * t->config.cell_width;
+    uLongf length = (uLong)w * h * 3;
+    uLong compressed = (uLong)t->compressed_used;
+    if (compressed == (uLong)t->params[5] && !t->bits && rgb_bounds(t)) {
+        unsigned char *patch = malloc(length);
+        if (!patch) t->last_error = ST_SIXEL_NOMEM;
+        else if (uncompress2(patch, &length, t->compressed, &compressed) == Z_OK &&
+                 length == (uLong)w * h * 3 && compressed == t->compressed_used) {
+            if (w == width && h == t->config.rows * t->config.cell_height) {
+                free(t->active->rgb);
+                t->active->rgb = patch;
+                patch = NULL;
+                if (t->resize_state == ST_VT_RESIZE_REDRAW) t->resize_state = ST_VT_RESIZE_READY;
+            } else {
+                for (int row = 0; row < h; ++row)
+                    memcpy(t->active->rgb + ((size_t)(y + row) * width + x) * 3,
+                           patch + (size_t)row * w * 3, (size_t)w * 3);
+            }
+            damage(t, (st_sixel_rect){x, y, w, h});
+            t->frame_decoded = 1;
+        }
+        free(patch);
+    }
+    rgb_end(t, GROUND);
+}
+
 int st_vt_feed(st_vt *t, const void *bytes, size_t length)
 {
     if (!t || (!bytes && length)) return ST_SIXEL_INVALID;
@@ -559,6 +696,7 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
     for (size_t i = 0; i < length; ++i) {
         unsigned char c = data[i]; screen *s = t->active;
         if (t->parser != GROUND && (c == 24 || c == 26)) {
+            if (t->compressed) rgb_end(t, GROUND);
             if (t->parser == SIXEL || t->parser == SIXEL_ESC) st_sixel_cancel(s->sixel);
             t->parser = GROUND; continue;
         }
@@ -588,10 +726,13 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
                     t->parser = GROUND;
                 }
                 else if (c == 'q' && !t->prefix && !t->intermediate && !t->invalid) {
+                    if (s->rgb) { free(s->rgb); s->rgb = NULL; full_damage(t); }
                     t->frame_decoded = 0;
                     t->sixel_error = st_sixel_begin(s->sixel, t->params[0], t->params[1], t->params[2]);
                     if (t->sixel_error) t->last_error = t->sixel_error;
                     t->parser = SIXEL;
+                } else if (c == 'r' && t->prefix == '=' && t->rgb_negotiated) {
+                    rgb_begin(t);
                 } else if (c == 'p' && pointer_parameters(t)) {
                     t->pointer->digits = 0;
                     t->string_bel = 0;
@@ -624,6 +765,15 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
             if (c == 27) t->parser = POINTER_ESC;
             else if (c == 0x9c) pointer_finish(t);
             else pointer_hex(t, c);
+            break;
+        case RGB24:
+            if (c == 27) t->parser = RGB24_ESC;
+            else if (c == 0x9c) rgb_finish(t);
+            else rgb_byte(t, c);
+            break;
+        case RGB24_ESC:
+            if (c == '\\') rgb_finish(t);
+            else rgb_end(t, c == 27 ? STRING_ESC : STRING);
             break;
         case POINTER_ESC:
             if (c == '\\') pointer_finish(t);
@@ -659,12 +809,20 @@ const st_vt_cell *st_vt_cell_at(const st_vt *t, int row, int col)
 uint64_t st_vt_sixel_bytes(const st_vt *t) { return t ? t->sixel_bytes : 0; }
 int st_vt_sixel_in_progress(const st_vt *t)
 {
-    return t && (t->parser == SIXEL || t->parser == SIXEL_ESC);
+    return t && (t->parser == SIXEL || t->parser == SIXEL_ESC || t->parser == RGB24 || t->parser == RGB24_ESC);
 }
 int st_vt_render_rgb(const st_vt *t, uint8_t *rgb, size_t stride, st_vt_painter paint, void *user)
 {
     if (!t || !rgb || stride < (size_t)t->config.columns * t->config.cell_width * 3 ||
         stride > SIZE_MAX / (size_t)(t->config.rows * t->config.cell_height)) return ST_SIXEL_INVALID;
+    if (t->active->rgb) {
+        size_t pitch = (size_t)t->config.columns * t->config.cell_width * 3;
+        int height = t->config.rows * t->config.cell_height;
+        if (stride == pitch) memcpy(rgb, t->active->rgb, pitch * height);
+        else for (int y = 0; y < height; ++y)
+            memcpy(rgb + y * stride, t->active->rgb + y * pitch, pitch);
+        return ST_SIXEL_OK;
+    }
     for (int row = 0; row < t->config.rows; ++row) for (int col = 0; col < t->config.columns; ++col) {
         st_vt_cell c = *st_vt_cell_at(t, row, col);
         if (c.attributes & ST_VT_REVERSE) { uint32_t tmp = c.background; c.background = c.foreground; c.foreground = tmp; }

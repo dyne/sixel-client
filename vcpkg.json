@@ -2,6 +2,7 @@
   "name": "sixel-client",
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
   "dependencies": [
+    "zlib",
     { "name": "libssh2", "default-features": false, "features": ["openssl", "zlib"] },
     { "name": "sdl3", "default-features": false },
     { "name": "sdl3-ttf", "features": ["harfbuzz"] }

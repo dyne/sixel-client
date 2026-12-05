@@ -23,8 +23,8 @@ typedef struct {
 
 /* Geometry is validated by sixel-core. output is synchronous and may be NULL;
  * callbacks may not mutate the terminal. All coordinates in the API are zero
- * based; protocol replies/input are one based. Only the optional managed
- * pointer handler accepts a bounded control-string payload. */
+ * based; protocol replies/input are one based. Managed pointer and RGB
+ * controls require opt-in and accept bounded payloads. */
 st_vt *st_vt_create(const st_sixel_config *config, st_vt_output output, void *user);
 void st_vt_destroy(st_vt *terminal);
 int st_vt_resize(st_vt *terminal, int rows, int columns, int cell_width, int cell_height);
@@ -32,7 +32,7 @@ int st_vt_feed(st_vt *terminal, const void *bytes, size_t length);
 void st_vt_get_state(const st_vt *terminal, st_vt_state *state);
 const st_vt_cell *st_vt_cell_at(const st_vt *terminal, int row, int column);
 uint64_t st_vt_sixel_bytes(const st_vt *terminal);
-/* A SIXEL DCS has begun and its string terminator has not arrived. */
+/* A graphics update has begun and its string terminator has not arrived. */
 int st_vt_sixel_in_progress(const st_vt *terminal);
 /* Install before feeding the managed Xsixel stream. The callback borrows
  * straight-alpha ARGB pixels until it returns. For a zero-sized cursor,
@@ -49,6 +49,13 @@ typedef enum {
 void st_vt_enable_xsixel_resize(st_vt *terminal);
 /* Acknowledge numbered, completely decoded frames in managed Xsixel sessions. */
 void st_vt_enable_xsixel_frame_acks(st_vt *terminal);
+/* Opt in to Xsixel's RGB24 capability query and report the desired X11 DPI. */
+void st_vt_enable_rgb24(st_vt *terminal, int dpi);
+/* Borrow the committed packed RGB framebuffer until the next VT mutation. */
+const uint8_t *st_vt_rgb24_pixels(const st_vt *terminal);
+/* Local playback follows size announcements captured in the managed stream. */
+void st_vt_enable_rgb24_replay(st_vt *terminal, int dpi);
+const st_sixel_config *st_vt_recorded_geometry(const st_vt *terminal);
 int st_vt_request_xsixel_resize(st_vt *terminal, int rows, int columns);
 st_vt_resize_state st_vt_xsixel_resize_state(const st_vt *terminal);
 int st_vt_render_rgb(const st_vt *terminal, uint8_t *rgb, size_t stride,

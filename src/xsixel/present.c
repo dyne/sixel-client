@@ -2,6 +2,7 @@
 #include <dix-config.h>
 #include "xsixel.h"
 #include "pacing.h"
+#include "rgb24.h"
 #include "cursorstr.h"
 #include "pixmapstr.h"
 #include "servermd.h"
@@ -20,6 +21,7 @@ static sixel_dither_t *palette;
 static enum { COLOR_FIXED, COLOR_ADAPTIVE, COLOR_HIGH } colorMode = COLOR_FIXED;
 
 static Bool damageUpdates = TRUE;
+Bool xsixelProbeRGB, xsixelRGB;
 static Bool localCursor;
 static Bool frameAcks;
 static Bool autoResize, sizePending;
@@ -53,6 +55,10 @@ watchOutput(ScreenPtr screen)
 int
 ddxProcessArgument(int argc, char *argv[], int i)
 {
+    if (!strcmp(argv[i], "-rgb24")) {
+        xsixelProbeRGB = TRUE;
+        return 1;
+    }
     if (!strcmp(argv[i], "-frame-acks")) {
         frameAcks = TRUE;
         return 1;
@@ -99,6 +105,7 @@ ddxUseMsg(void)
     ErrorF("-localcursor   send cursor shapes for local display without painting them in SIXEL\n");
     ErrorF("-autoresize    follow PTY size changes in a managed sixel-client session\n");
     ErrorF("-frame-acks    adapt update pacing using acknowledgements from sixel-client\n");
+    ErrorF("-rgb24    negotiate lossless RGB rectangles with sixel-client\n");
 }
 
 Bool
@@ -172,11 +179,15 @@ xsixelStartOutput(int w, int h, int cols, int rows, int cw, int ch)
     if (!path || (tty = open(path, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)) < 0)
         FatalError("Could not open the terminal for nonblocking SIXEL output\n");
     rgb = calloc((size_t)width * height, 3);
+    if (!rgb)
+        FatalError("Could not allocate the framebuffer snapshot\n");
+    if (xsixelRGB)
+        return;
     if (colorMode == COLOR_FIXED)
         palette = sixel_dither_get(SIXEL_BUILTIN_XTERM256);
     else if (colorMode == COLOR_HIGH && SIXEL_FAILED(sixel_dither_new(&palette, -1, NULL)))
         FatalError("Could not initialize high-color SIXEL palette\n");
-    if (!rgb || (colorMode != COLOR_ADAPTIVE && !palette) ||
+    if ((colorMode != COLOR_ADAPTIVE && !palette) ||
         SIXEL_FAILED(sixel_output_new(&output, writePixels, NULL, NULL)))
         FatalError("Could not initialize SIXEL output\n");
     if (palette) {
@@ -316,9 +327,9 @@ encodeDamage(ScreenPtr screen)
 {
     BoxRec box = pending;
     pending = (BoxRec){0};
-    Bool patch = !firstFrame && cellWidth && cellHeight;
+    Bool patch = !firstFrame && damageUpdates && (xsixelRGB || (cellWidth && cellHeight));
     firstFrame = FALSE;
-    if (patch) {
+    if (patch && !xsixelRGB) {
         box.x1 -= box.x1 % cellWidth;
         box.y1 -= box.y1 % cellHeight;
         box.x2 = min(width, ((box.x2 + cellWidth - 1) / cellWidth) * cellWidth);
@@ -344,6 +355,9 @@ encodeDamage(ScreenPtr screen)
             *dst++ = row[x];
         }
     }
+    if (xsixelRGB)
+        return xsixel_write_rgb24(stream, box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, rgb)
+            ? SIXEL_OK : SIXEL_RUNTIME_ERROR;
     if (patch)
         fprintf(stream, "\033[?80l\033[%d;%dH", box.y1 / cellHeight + 1, box.x1 / cellWidth + 1);
     else
