@@ -5,7 +5,12 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #else
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#include <fcntl.h>
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include <errno.h>
 #include <netdb.h>
 #include <poll.h>
@@ -83,8 +88,21 @@ static libssh2_socket_t start_connect(const struct addrinfo *a)
        (connect(fd, a->ai_addr, (int)a->ai_addrlen) == 0 || WSAGetLastError() == WSAEWOULDBLOCK))
         return fd;
 #else
+#ifdef __APPLE__
+    libssh2_socket_t fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    if(fd == LIBSSH2_INVALID_SOCKET) return fd;
+    int flags = fcntl(fd, F_GETFL);
+    int on = 1;
+    if(flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
+       fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
+       setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) < 0) {
+        close_socket(fd);
+        return LIBSSH2_INVALID_SOCKET;
+    }
+#else
     libssh2_socket_t fd = socket(a->ai_family, a->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a->ai_protocol);
     if(fd == LIBSSH2_INVALID_SOCKET) return fd;
+#endif
     if(connect(fd, a->ai_addr, a->ai_addrlen) == 0 || errno == EINPROGRESS)
         return fd;
 #endif
