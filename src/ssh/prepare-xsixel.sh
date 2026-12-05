@@ -17,7 +17,7 @@ esac
 printf '%s\n' "$arch"
 IFS= read -r action && [ "$action" = install ] || exit 0
 
-for tool in scp xauth xterm xkbcomp mkdir mktemp mkfifo ln mv od tr cat rm sleep; do
+for tool in scp xauth xkbcomp mkdir mktemp mkfifo ln mv od tr cat rm sleep; do
     command -v "$tool" >/dev/null || { printf 'missing:%s\n' "$tool"; exit 1; }
 done
 command -v "$manager" >/dev/null || { printf 'missing-manager\n'; exit 1; }

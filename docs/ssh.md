@@ -116,14 +116,15 @@ upload there and atomically installs it as `~/.local/lib/sixel-client/Xsixel`
 with mode `0700`.
 The SSH host needs a home directory that allows executable files, legacy
 SCP support, at least two SSH session channels, `xauth`, the chosen window manager,
-`xterm`, `xkbcomp`, XKB data and X11 fonts including `fixed`. A dynamically linked Xsixel also
+`xkbcomp`, XKB data and X11 fonts including `fixed`. A dynamically linked Xsixel also
 needs its shared libraries on the host. See [the Xsixel build and runtime dependencies](https://github.com/jaromil/xlibre/blob/97e112799/hw/xsixel/README.md).
 
 Xsixel chooses a free local display, uses a private Xauthority cookie and
 renders directly into the SSH PTY. Once the display is ready, the launcher
-starts the window manager and the initial xterm as separate processes. Programs
-started from xterm inherit `DISPLAY` and `XAUTHORITY`. Exiting xterm or
-the window manager ends the session. The installed binary persists between
+starts the selected window manager. Open a terminal or other applications from
+the window manager as needed. Closing the last application leaves the desktop
+connected. To end the session, exit the window manager or close
+the sixel-client window. The installed binary persists between
 sessions. The authority file and upload staging are removed on exit or
 disconnect. Xsixel starts at the initial terminal grid size. While you resize
 the client window, the last desktop frame scales to fit. After 250 ms without
@@ -169,9 +170,10 @@ integration test. Run it with `ctest --test-dir build -R '^ssh-xsixel$' --output
 Set `SIXEL_TEST_SSHD_SUDO=1` when using a packaged OpenSSH daemon that needs
 privileges to allocate a PTY. The daemon uses only the test's loopback port,
 temporary keys and private home directory.
-The test needs `xmessage` from the host's X11 utilities. It types a command into
-the remote xterm and verifies that the new X11 window paints its confirmation
-in the local SDL window after a resize. It also checks that a burst of size
+The test needs `xterm` and `xmessage` from the host's X11 utilities. It opens
+xterm from Window Maker, runs xmessage and verifies that the confirmation appears
+in the local SDL window after a resize. It closes xterm, resizes the desktop
+again and logs out through Window Maker. It also checks that a burst of size
 changes produces a single resize, keeps the same xterm, and preserves pointer alignment,
 native cursor shape and hotspot changes, and that moving across a static
 desktop generates no SIXEL output. Linux CI runs this check on x86_64 and saves

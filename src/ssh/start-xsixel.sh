@@ -4,13 +4,10 @@ set -eu
 dir=$1
 manager_command=$2
 server=
-terminal=
 manager=
 cleanup() {
-    if [ -n "$terminal" ]; then kill "$terminal" 2>/dev/null || :; fi
     if [ -n "$manager" ]; then kill "$manager" 2>/dev/null || :; fi
     if [ -n "$server" ]; then kill "$server" 2>/dev/null || :; fi
-    if [ -n "$terminal" ]; then wait "$terminal" 2>/dev/null || :; fi
     if [ -n "$manager" ]; then wait "$manager" 2>/dev/null || :; fi
     if [ -n "$server" ]; then wait "$server" 2>/dev/null || :; fi
 }
@@ -73,18 +70,13 @@ else
 fi
 "$@" >/dev/null &
 manager=$!
-xterm -fn fixed >/dev/null &
-terminal=$!
-while kill -0 "$server" 2>/dev/null && kill -0 "$manager" 2>/dev/null && kill -0 "$terminal" 2>/dev/null; do
+while kill -0 "$server" 2>/dev/null && kill -0 "$manager" 2>/dev/null; do
     sleep 0.1
 done
 if ! kill -0 "$server" 2>/dev/null; then
     wait "$server"
     server=
-elif ! kill -0 "$manager" 2>/dev/null; then
+else
     wait "$manager"
     manager=
-else
-    wait "$terminal"
-    terminal=
 fi
