@@ -363,7 +363,7 @@ static int connect_gui(const char *font)
     st_connect_form form;
     st_connect_defaults(&form);
     form.xsixel_available = st_ssh_xsixel_available() != 0;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     form.xsixel = form.xsixel_available;
 #endif
     char message[256] = "";
@@ -397,16 +397,25 @@ int main(int argc, char **argv)
     }
     char installed_font[4096];
     const char *base = SDL_GetBasePath();
-    if (!base || snprintf(installed_font, sizeof(installed_font), "%s../share/sixel-client/fonts/DejaVuSansMono.ttf", base) >= (int)sizeof(installed_font)) return 1;
+#ifdef __APPLE__
+    const char *font_relative = "fonts/DejaVuSansMono.ttf";
+#else
+    const char *font_relative = "../share/sixel-client/fonts/DejaVuSansMono.ttf";
+#endif
+    if (!base || snprintf(installed_font, sizeof(installed_font), "%s%s", base, font_relative) >= (int)sizeof(installed_font)) return 1;
 #ifdef SIXEL_BUNDLED_X11_LOCALE
     char locale[4096];
     int locale_length = snprintf(locale, sizeof(locale), "%s../share/sixel-client/x11-locale", base);
     if (locale_length > 0 && (size_t)locale_length < sizeof(locale) && access(locale, R_OK) == 0)
         SDL_setenv_unsafe("XLOCALEDIR", locale, 0);
 #endif
+#ifdef __APPLE__
+    const char *font = installed_font;
+#else
     SDL_IOStream *font_probe = SDL_IOFromFile(installed_font, "rb");
     const char *font = font_probe ? installed_font : SIXEL_FONT_PATH;
     if (font_probe) SDL_CloseIO(font_probe);
+#endif
 
     const bool gui = argc == 1;
     launch_options options = {.width = 800, .height = 600, .ssh = {.port = 22, .compression = 1}};

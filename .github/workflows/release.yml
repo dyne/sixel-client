@@ -1,4 +1,4 @@
-name: Linux and Windows builds and release
+name: Desktop builds and release
 
 on:
   push:
@@ -246,6 +246,92 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  macos:
+    name: Native macOS (${{ matrix.arch }})
+    needs: [version, xsixel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            triplet: arm64-osx
+          - arch: x86_64
+            runner: macos-15-intel
+            triplet: x64-osx
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+      VCPKG_DISABLE_METRICS: '1'
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      TRIPLET: ${{ matrix.triplet }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: microsoft/vcpkg
+          ref: 9eec002df1cd109f8f104cd966a763daf9751489
+          path: vcpkg
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: macos-15-vcpkg-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-xsixel-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/xsixel-payloads
+      - name: Build and test the Mac client
+        run: |
+          ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          payloads="$RUNNER_TEMP/xsixel-payloads"
+          for cpu in x86_64 aarch64; do
+            mkdir -p "$payloads/$cpu"
+            tar -xzf "$payloads/xsixel-linux-$cpu.tar.gz" -C "$payloads/$cpu"
+          done
+          cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET="$TRIPLET" -DVCPKG_MANIFEST_FEATURES=xsixel \
+            -DSIXEL_XSIXEL_BINARIES="$payloads/x86_64/Xsixel;$payloads/aarch64/Xsixel" \
+            -DSIXEL_XSIXEL_NOTICES="$payloads/x86_64/licenses" -DSIXEL_BUILD_VERSION="$VERSION"
+          cmake --build build-macos --parallel
+          ctest --test-dir build-macos --output-on-failure --no-tests=error
+      - name: Package and verify the installed app
+        run: |
+          stage="$RUNNER_TEMP/Mac app"
+          cmake --install build-macos --prefix "$stage"
+          app="$stage/sixel-client.app"
+          resources="$app/Contents/Resources"
+          for notice in build-macos/vcpkg_installed/"$TRIPLET"/share/*/copyright; do
+            port=$(basename "$(dirname "$notice")")
+            cp "$notice" "$resources/licenses/$port.txt"
+          done
+          codesign --force --sign - "$app"
+          archive="$RUNNER_TEMP/sixel-client-macos-$ARCH.zip"
+          ditto -c -k --keepParent "$app" "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/relocated"
+          app="$RUNNER_TEMP/relocated/sixel-client.app"
+          client="$app/Contents/MacOS/sixel-client"
+          codesign --verify --strict "$app"
+          plutil -lint "$app/Contents/Info.plist"
+          lipo -verify_arch "$ARCH" "$client"
+          otool -L "$client" | tail -n +2 | awk '$1 !~ /^\/(System\/Library|usr\/lib)\// { print; exit 1 }'
+          cmp assets/fonts/DejaVuSansMono.ttf "$app/Contents/Resources/fonts/DejaVuSansMono.ttf"
+          test "$("$client" --version)" = "sixel-client $VERSION"
+          diff -u <(printf '%s\n' x86_64 aarch64) <("$client" --xsixel-architectures)
+          SDL_VIDEO_DRIVER=cocoa python3 tests/check_macos_app.py "$client"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/sixel-client-macos-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          compression-level: 0
+
   windows:
     name: Native Windows (x86_64)
     needs: [version, xsixel]
@@ -395,7 +481,7 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [version, xsixel, linux, windows]
+    needs: [version, xsixel, linux, macos, windows]
     if: github.ref == 'refs/heads/main' && needs.version.outputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
@@ -406,7 +492,7 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: release
-      - name: Publish the Linux and Windows release
+      - name: Publish the desktop release
         working-directory: release
         shell: bash
         env:
@@ -419,7 +505,7 @@ jobs:
             exit 0
           fi
           windows=sixel-client-windows-x86_64-setup.exe
-          assets=(sixel-client-linux-x86_64.tar.gz "$windows" xsixel-linux-x86_64.tar.gz xsixel-linux-aarch64.tar.gz)
+          assets=(sixel-client-linux-x86_64.tar.gz "$windows" sixel-client-macos-{arm64,x86_64}.zip xsixel-linux-x86_64.tar.gz xsixel-linux-aarch64.tar.gz)
           for asset in "${assets[@]}"; do
             test -s "$asset"
           done

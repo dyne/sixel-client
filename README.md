@@ -1,6 +1,6 @@
 # sixel-client
 
-A SIXEL terminal client for Linux and Windows. The streaming decoder and
+A SIXEL terminal client for Linux, macOS and Windows. The streaming decoder and
 indexed image/palette core match the captured xterm profiles. A streaming
 headless VT host provides text cells, SIXEL dispatch, capability replies and
 terminal input encoding. The SDL3 desktop client replays local VT files with
@@ -19,6 +19,31 @@ pixels. See [decoder API and provenance](docs/decoder-provenance.md).
 The `sixel-vt` library uses zlib for managed RGB updates. It exposes a text grid and
 RGB composition with a caller-supplied glyph painter; see the
 [supported VT subset and replay contract](docs/vt-host.md).
+
+## macOS
+
+The macOS release archives are `sixel-client-macos-arm64.zip` for Apple Silicon
+and `sixel-client-macos-x86_64.zip` for Intel (macOS 15 or later). Unzip the
+matching archive, move `sixel-client.app` to Applications, and open it to
+connect. The app uses the Mac's drawable pixels for Retina rendering. Both
+packages include Xsixel for x86-64 and AArch64 Linux SSH hosts. The bundles
+use an ad-hoc signature and have no Apple notarization.
+
+To build locally with Homebrew dependencies:
+
+```sh
+brew install cmake ninja sdl3 sdl3_ttf libssh2
+cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+cmake --build build-macos
+ctest --test-dir build-macos --output-on-failure
+open build-macos/sixel-client.app
+```
+
+The basic source build supports replay and SSH. To include the managed
+desktop, install `zstd` and pass `-DSIXEL_XSIXEL_BINARIES="/absolute/x86_64/Xsixel;/absolute/aarch64/Xsixel"`
+when configuring. Use the Linux server binaries from the matching release.
+The executable inside the app also accepts the CLI options, for example
+`/Applications/sixel-client.app/Contents/MacOS/sixel-client --replay capture.bin`.
 
 ## Windows x64
 

@@ -150,7 +150,7 @@ after decoding it. If two updates are still in flight, Xsixel waits for
 feedback and slows toward 15 updates per second. It can go lower when delivery
 is slower and gradually speeds up when acknowledgements keep up again.
 
-On Windows and Linux, managed sessions enable Xsixel's `-localcursor` option.
+Managed desktop sessions enable Xsixel's `-localcursor` option.
 The client moves the pointer locally and forwards motion, clicks and scrolling
 to X11. Xsixel sends cursor shapes and hotspots separately when they change.
 Hover effects and dragging redraw the affected desktop content as usual. The
