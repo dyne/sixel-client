@@ -319,7 +319,7 @@ jobs:
           client="$app/Contents/MacOS/sixel-client"
           codesign --verify --strict "$app"
           plutil -lint "$app/Contents/Info.plist"
-          lipo -verify_arch "$ARCH" "$client"
+          lipo "$client" -verify_arch "$ARCH"
           otool -L "$client" | tail -n +2 | awk '$1 !~ /^\/(System\/Library|usr\/lib)\// { print; exit 1 }'
           cmp assets/fonts/DejaVuSansMono.ttf "$app/Contents/Resources/fonts/DejaVuSansMono.ttf"
           test "$("$client" --version)" = "sixel-client $VERSION"
