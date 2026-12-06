@@ -66,6 +66,25 @@ length is bounded by the raw byte count plus one quarter of that count and
 terminator, checksum and both lengths before committing any pixels or sending
 a frame acknowledgement. Each new canvas starts with a full rectangle.
 
+A managed client offering scroll copies also sends `CSI = 1 ; 1 w` before
+its regular RGB reply. Xsixel acknowledges support with `CSI = 1 w` before
+announcing canvas geometry. A copy uses
+`CSI = 1 ; reference ; x ; y ; width ; height ; destinationRow ; rows ; sourceRow v`.
+The box uses the same drawable coordinates as RGB rectangles. Both row offsets
+are relative to its top edge. Source and destination spans stay within the box.
+The source is the corresponding span from the immediately preceding acknowledged
+frame. The sender verifies the source pixels exactly and follows the copy with
+ordinary RGB rectangles for any remaining rows above and below the destination
+span, in that order.
+
+The receiver stages the copy and its residual rectangles until the next
+`CSI = frameId n` marker. It commits the complete update with overlap-safe row
+ordering, then acknowledges the frame. An invalid reference, span, or residual
+causes the receiver to discard the update and reply `CSI = frameId x`. The
+sender schedules a full RGB refresh. A geometry change invalidates the old
+reference. Playback reconstructs copies after the recorded capability and a full
+RGB frame, without sending feedback.
+
 ## Composition and damage
 
 `st_vt_render_rgb` fills cell backgrounds, calls an optional glyph painter, then

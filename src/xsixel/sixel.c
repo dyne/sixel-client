@@ -124,6 +124,7 @@ probeTerminal(struct winsize *ws)
 
     cellWidth = cellHeight = 0;
     xsixelRGB = FALSE;
+    xsixelScroll = FALSE;
     if (xsixelProbeRGB)
         fputs("\033[=1u", stdout);
     Bool wantCell = xsixelWantsCellSize() &&
@@ -147,6 +148,9 @@ probeTerminal(struct winsize *ws)
             xsixelRGB = TRUE;
             if (!monitorResolution)
                 monitorResolution = h;
+        }
+        else if (xsixelProbeRGB && strcmp(reply, "=1;1w") == 0) {
+            xsixelScroll = TRUE;
         }
         else if (deviceAttributes(reply, &sixel)) {
             haveDA = TRUE;
@@ -221,6 +225,7 @@ xsixelOpen(int *screenWidth, int *screenHeight)
     height = ws.ws_ypixel ? ws.ws_ypixel : ws.ws_row * 16;
     if (width > XSIXEL_MAX_WIDTH || height > XSIXEL_MAX_HEIGHT)
         xsixelRGB = FALSE;
+    xsixelScroll = xsixelScroll && xsixelRGB && xsixelUsesFrameAcks() && xsixelUsesAutoResize();
     if (width < 1 || height < 1 || width > 16384 || height > 16384 ||
         (size_t)width * height > 64 * 1024 * 1024)
         FatalError("Unsupported SIXEL terminal dimensions %d x %d\n", width, height);
@@ -394,8 +399,10 @@ frameAckInput(int key)
     }
     if (key == 'n' && ackDigits <= 6 && ackId)
         xsixelAcknowledgeFrame(screenInfo.screens[0], ackId);
+    if (key == 'x' && xsixelScroll && ackDigits <= 6 && ackId)
+        xsixelRejectFrame(screenInfo.screens[0], ackId);
     ackDigits = -1;
-    return key == 'n';
+    return key == 'n' || (key == 'x' && xsixelScroll);
 }
 
 /** Drain pending terminal events when the server reports readable input. */

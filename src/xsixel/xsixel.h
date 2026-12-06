@@ -14,6 +14,8 @@ Bool xsixelUsesAutoResize(void);
 Bool xsixelUsesFrameAcks(void);
 void xsixelAcknowledgeFrame(ScreenPtr screen, unsigned id);
 extern Bool xsixelProbeRGB, xsixelRGB;
+extern Bool xsixelScroll;
+void xsixelRejectFrame(ScreenPtr screen, unsigned id);
 enum { XSIXEL_MAX_WIDTH = XSIXEL_RGB_LIMIT, XSIXEL_MAX_HEIGHT = XSIXEL_RGB_LIMIT };
 Bool xsixelResizeScreen(int width, int height, int cols, int rows);
 void xsixelResizeOutput(ScreenPtr screen, int width, int height, int cols, int rows);
