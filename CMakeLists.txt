@@ -253,4 +253,5 @@ if(BUILD_TESTING)
   add_test(NAME fixture-contract
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fixtures.py"
       "$<TARGET_FILE:sixel-fixture-compare>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  add_test(NAME xsixel-pixel-oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/xsixel_oracle.py")
 endif()
