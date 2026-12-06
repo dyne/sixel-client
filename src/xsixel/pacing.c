@@ -22,10 +22,7 @@ xsixel_frame_delay(struct xsixel_pacing *pacing, uint32_t now)
     uint32_t elapsed = now - pacing->last_frame;
     if (elapsed < pacing->interval)
         return pacing->interval - elapsed;
-    /* Wait for a large RGB packet to be decoded before queuing another frame. */
-    bool large_frame_pending = pacing->outstanding == 1 &&
-                               pacing->inflight[0].bytes >= XSIXEL_FRAME_BYTE_BUDGET;
-    if (pacing->outstanding == XSIXEL_FRAME_WINDOW || large_frame_pending) {
+    if (pacing->outstanding == XSIXEL_FRAME_WINDOW) {
         pacing->interval = XSIXEL_SLOW_FRAME_MS;
         pacing->recovery_frames = 0;
         uint32_t age = now - pacing->inflight[0].started;
@@ -57,13 +54,5 @@ xsixel_begin_frame(struct xsixel_pacing *pacing, uint32_t now, bool feedback)
     unsigned slot = pacing->outstanding++;
     pacing->inflight[slot].id = pacing->sequence;
     pacing->inflight[slot].started = now;
-    pacing->inflight[slot].bytes = 0;
     return pacing->sequence;
-}
-
-void
-xsixel_record_frame_bytes(struct xsixel_pacing *pacing, size_t bytes)
-{
-    if (pacing->outstanding)
-        pacing->inflight[pacing->outstanding - 1].bytes = bytes;
 }
