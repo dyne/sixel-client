@@ -470,9 +470,8 @@ preparePacket(ScreenPtr screen, Bool frame)
         sizePending = FALSE;
     }
     Bool encoded = TRUE;
-    unsigned id = 0;
     if (frame) {
-        id = xsixel_begin_frame(&pacing, GetTimeInMillis(), frameAcks);
+        unsigned id = xsixel_begin_frame(&pacing, GetTimeInMillis(), frameAcks);
         encoded = SIXEL_SUCCEEDED(encodeDamage(screen, id));
         if (encoded && id)
             fprintf(stream, "\033[=%un", id);
@@ -480,8 +479,6 @@ preparePacket(ScreenPtr screen, Bool frame)
     int failed = ferror(stream);
     if (fclose(stream) || failed || !encoded)
         FatalError("Could not encode terminal output packet\n");
-    if (id && xsixelRGB)
-        xsixel_record_frame_bytes(&pacing, packetSize);
 }
 
 static CARD32
