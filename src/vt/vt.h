@@ -49,6 +49,7 @@ typedef enum {
 void st_vt_enable_xsixel_resize(st_vt *terminal);
 /* Acknowledge numbered, completely decoded frames in managed Xsixel sessions. */
 void st_vt_enable_xsixel_frame_acks(st_vt *terminal);
+void st_vt_enable_xsixel_scroll(st_vt *terminal);
 /* Opt in to Xsixel's RGB24 capability query and report the desired X11 DPI. */
 void st_vt_enable_rgb24(st_vt *terminal, int dpi);
 /* Borrow the committed packed RGB framebuffer until the next VT mutation. */

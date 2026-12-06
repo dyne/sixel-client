@@ -32,6 +32,17 @@ typedef struct {
     unsigned char *rgb;
     cursor pen, saved;
 } screen;
+typedef struct {
+    st_sixel_rect area;
+    unsigned char *pixels;
+} rgb_patch;
+
+typedef struct {
+    int offered, enabled, reference, copy, failed, patch_count;
+    st_sixel_rect box;
+    int first, rows, source;
+    rgb_patch patches[2];
+} rgb_scroll;
 struct st_vt {
     st_sixel_config config;
     screen screens[2], *active;
@@ -48,6 +59,7 @@ struct st_vt {
     pointer_message *pointer;
     int frame_acks, frame_decoded;
     int rgb_dpi, rgb_negotiated, replay;
+    rgb_scroll scroll;
     unsigned char *compressed;
     size_t compressed_used;
     unsigned bits, bit_count;
@@ -55,6 +67,19 @@ struct st_vt {
     int resize_rows, resize_columns;
     st_sixel_rect dirty;
 };
+
+static void clear_scroll_frame(rgb_scroll *s)
+{
+    for (int i = 0; i < s->patch_count; ++i)
+        free(s->patches[i].pixels);
+    s->patch_count = s->copy = s->failed = 0;
+}
+
+static void lose_scroll_reference(rgb_scroll *s)
+{
+    clear_scroll_frame(s);
+    s->reference = 0;
+}
 
 static void damage(st_vt *t, st_sixel_rect r)
 {
@@ -181,6 +206,7 @@ void st_vt_destroy(st_vt *t)
         free(t->screens[i].rgb);
     }
     free(t->compressed);
+    clear_scroll_frame(&t->scroll);
     free(t->pointer);
     free(t);
 }
@@ -219,6 +245,7 @@ int st_vt_resize(st_vt *t, int rows, int cols, int cw, int ch)
         s->saved.row = MIN(s->saved.row,rows-1); s->saved.column = MIN(s->saved.column,cols-1); s->saved.wrap = 0;
         st_sixel_resize(s->sixel,rows,cols,cw,ch);
     }
+    lose_scroll_reference(&t->scroll);
     t->config.rows = rows; t->config.columns = cols; t->config.cell_width = cw; t->config.cell_height = ch;
     t->top = 0; t->bottom = rows - 1; t->dirty = (st_sixel_rect){0}; full_damage(t);
     return ST_SIXEL_OK;
@@ -302,6 +329,7 @@ static void set_mode(st_vt *t, int mode, int on)
         t->encoding = on ? mode : 0; break;
     case 1049:
         if (on && t->active != &t->screens[1]) {
+            lose_scroll_reference(&t->scroll);
             t->screens[0].saved = t->screens[0].pen;
             t->active = &t->screens[1];
             t->active->pen = t->screens[0].pen;
@@ -311,6 +339,7 @@ static void set_mode(st_vt *t, int mode, int on)
             t->active->rgb = NULL;
             st_sixel_clear(t->active->sixel);
         } else if (!on && t->active == &t->screens[1]) {
+            lose_scroll_reference(&t->scroll);
             t->active = &t->screens[0]; t->active->pen = t->active->saved;
         }
         full_damage(t); break;
@@ -349,20 +378,130 @@ static void sgr(st_vt *t)
         else if (n >= 100 && n <= 107) p->bg = ansi_color(n - 100 + 8);
     }
 }
+static int rgb_width(const st_vt *t) { return t->config.columns * t->config.cell_width; }
+static int rgb_height(const st_vt *t) { return t->config.rows * t->config.cell_height; }
+
+static int full_rgb(const st_vt *t, st_sixel_rect area)
+{
+    return !area.x && !area.y && area.width == rgb_width(t) && area.height == rgb_height(t);
+}
+
+static void apply_rgb(st_vt *t, rgb_patch patch)
+{
+    st_sixel_rect r = patch.area;
+    if (full_rgb(t, r)) {
+        free(t->active->rgb);
+        t->active->rgb = patch.pixels;
+        if (t->resize_state == ST_VT_RESIZE_REDRAW) t->resize_state = ST_VT_RESIZE_READY;
+    } else {
+        for (int row = 0; row < r.height; ++row)
+            memcpy(t->active->rgb + ((size_t)(r.y + row) * rgb_width(t) + r.x) * 3,
+                   patch.pixels + (size_t)row * r.width * 3, (size_t)r.width * 3);
+        free(patch.pixels);
+    }
+    damage(t, r);
+}
+
+static void scroll_begin(st_vt *t)
+{
+    rgb_scroll *s = &t->scroll;
+    st_sixel_rect box = {t->params[2], t->params[3], t->params[4], t->params[5]};
+    int first = t->params[6], rows = t->params[7], source = t->params[8];
+    if (s->copy || s->patch_count || t->invalid || t->intermediate || t->count != 8 ||
+        t->params[0] != 1 || !s->reference || t->params[1] != s->reference ||
+        !t->active->rgb || box.width < 1 || box.height < 1 || box.x > rgb_width(t) - box.width ||
+        box.y > rgb_height(t) - box.height || rows < 1 || first > box.height - rows ||
+        source > box.height - rows || first == source) {
+        s->failed = 1;
+        return;
+    }
+    s->copy = 1;
+    s->box = box;
+    s->first = first;
+    s->rows = rows;
+    s->source = source;
+}
+
+static int scroll_residuals_valid(const rgb_scroll *s)
+{
+    int after = s->first + s->rows, count = 0;
+    st_sixel_rect expected[] = {
+        {s->box.x, s->box.y, s->box.width, s->first},
+        {s->box.x, s->box.y + after, s->box.width, s->box.height - after}
+    };
+    for (int i = 0; i < 2; ++i) {
+        st_sixel_rect r = expected[i];
+        if (!r.height) continue;
+        if (count == s->patch_count) return 0;
+        st_sixel_rect got = s->patches[count++].area;
+        if (got.x != r.x || got.y != r.y || got.width != r.width || got.height != r.height)
+            return 0;
+    }
+    return s->patch_count == count;
+}
+
+static void scroll_move(st_vt *t, const rgb_scroll *s)
+{
+    size_t stride = (size_t)rgb_width(t) * 3;
+    unsigned char *box = t->active->rgb + (size_t)s->box.y * stride + (size_t)s->box.x * 3;
+    int step = s->first < s->source ? 1 : -1;
+    int row = step == 1 ? 0 : s->rows - 1;
+    for (int count = 0; count < s->rows; ++count, row += step)
+        memmove(box + (s->first + row) * stride, box + (s->source + row) * stride,
+                (size_t)s->box.width * 3);
+    damage(t, (st_sixel_rect){s->box.x, s->box.y + s->first, s->box.width, s->rows});
+}
+
+static void scroll_finish(st_vt *t, int id)
+{
+    rgb_scroll *s = &t->scroll;
+    int next = s->reference == 999999 ? 1 : s->reference + 1;
+    int complete = s->patch_count == 1 && full_rgb(t, s->patches[0].area);
+    int dependent = t->active->rgb && s->reference && id == next;
+    int valid = !s->failed &&
+        (s->copy ? dependent && scroll_residuals_valid(s) :
+         s->patch_count == 1 && (complete || dependent));
+    if (valid) {
+        if (s->copy) scroll_move(t, s);
+        for (int p = 0; p < s->patch_count; ++p) {
+            apply_rgb(t, s->patches[p]);
+            s->patches[p].pixels = NULL;
+        }
+        s->reference = id;
+        if (t->frame_acks) reply(t, "\033[=%dn", id, 0);
+    } else {
+        s->reference = 0;
+        if (t->frame_acks) reply(t, "\033[=%dx", id, 0);
+    }
+    clear_scroll_frame(s);
+}
+
 static void csi(st_vt *t, int final)
 {
     cursor *p = &t->active->pen;
     int n = t->params[0], first = n ? n : 1;
+    if (t->prefix == '=' && final == 'v' && t->scroll.enabled) {
+        scroll_begin(t);
+        return;
+    }
     if (t->invalid) return;
     if (t->prefix == '=' && !t->intermediate && final == 'u' && !t->count && n == 1) {
         if (t->rgb_dpi) {
             t->rgb_negotiated = 1;
+            if (t->scroll.offered && t->frame_acks)
+                output(t, "\033[=1;1w");
             reply(t, "\033[=1;%du", t->rgb_dpi, 0);
         }
-    } else if (t->prefix == '=' && !t->intermediate && final == 'n') {
-        if (t->frame_acks && t->frame_decoded && !t->count && n > 0 && n <= 999999) {
+    } else if (t->prefix == '=' && !t->intermediate && final == 'w' && !t->count && n == 1) {
+        if (t->rgb_negotiated && (t->scroll.offered || t->replay))
+            t->scroll.enabled = 1;
+    } else if (t->prefix == '=' && !t->intermediate && final == 'n' && !t->count && n > 0 && n <= 999999) {
+        if (t->scroll.enabled && (!t->frame_decoded || t->scroll.failed || t->scroll.copy || t->scroll.patch_count)) {
             t->frame_decoded = 0;
-            reply(t, "\033[=%dn", n, 0);
+            scroll_finish(t, n);
+        } else if (t->frame_decoded) {
+            t->frame_decoded = 0;
+            if (t->frame_acks) reply(t, "\033[=%dn", n, 0);
         }
     } else if (t->prefix == '?' && t->intermediate == '$' && final == 'p') {
         for (int i = 0; i <= t->count; ++i) {
@@ -488,6 +627,10 @@ static int pointer_parameters(const st_vt *t)
 void st_vt_enable_xsixel_frame_acks(st_vt *t)
 {
     t->frame_acks = 1;
+}
+void st_vt_enable_xsixel_scroll(st_vt *t)
+{
+    t->scroll.offered = 1;
 }
 
 void st_vt_enable_rgb24(st_vt *t, int dpi)
@@ -624,9 +767,16 @@ static void rgb_begin(st_vt *t)
     if (t->invalid || t->intermediate || t->count != 5 || t->params[0] != 1 ||
         !rgb_bounds(t) || !t->params[5] ||
         (size_t)t->params[5] > xsixel_rgb24_compressed_limit((size_t)t->params[3] * t->params[4] * 3))
+    {
+        if (t->scroll.enabled) t->scroll.failed = 1;
         return;
+    }
     t->compressed = malloc((size_t)t->params[5]);
-    if (!t->compressed) { t->last_error = ST_SIXEL_NOMEM; return; }
+    if (!t->compressed) {
+        if (t->scroll.enabled) t->scroll.failed = 1;
+        t->last_error = ST_SIXEL_NOMEM;
+        return;
+    }
     t->compressed_used = t->bits = t->bit_count = 0;
     t->parser = RGB24;
 }
@@ -646,8 +796,12 @@ static void rgb_byte(st_vt *t, unsigned char c)
     else if (c >= '0' && c <= '9') digit = c - '0' + 52;
     else if (c == '+') digit = 62;
     else if (c == '/') digit = 63;
-    else { rgb_end(t, STRING); return; }
-    if (t->compressed_used == (size_t)t->params[5]) { rgb_end(t, STRING); return; }
+    else { if (t->scroll.enabled) t->scroll.failed = 1; rgb_end(t, STRING); return; }
+    if (t->compressed_used == (size_t)t->params[5]) {
+        if (t->scroll.enabled) t->scroll.failed = 1;
+        rgb_end(t, STRING);
+        return;
+    }
     t->bits = (t->bits << 6) | digit;
     t->bit_count += 6;
     if (t->bit_count >= 8) {
@@ -660,29 +814,28 @@ static void rgb_byte(st_vt *t, unsigned char c)
 static void rgb_finish(st_vt *t)
 {
     int x = t->params[1], y = t->params[2], w = t->params[3], h = t->params[4];
-    int width = t->config.columns * t->config.cell_width;
     uLongf length = (uLong)w * h * 3;
     uLong compressed = (uLong)t->compressed_used;
+    int decoded = 0;
     if (compressed == (uLong)t->params[5] && !t->bits && rgb_bounds(t)) {
         unsigned char *patch = malloc(length);
         if (!patch) t->last_error = ST_SIXEL_NOMEM;
         else if (uncompress2(patch, &length, t->compressed, &compressed) == Z_OK &&
                  length == (uLong)w * h * 3 && compressed == t->compressed_used) {
-            if (w == width && h == t->config.rows * t->config.cell_height) {
-                free(t->active->rgb);
-                t->active->rgb = patch;
+            rgb_patch result = {{x, y, w, h}, patch};
+            if (!t->scroll.enabled) {
+                apply_rgb(t, result);
                 patch = NULL;
-                if (t->resize_state == ST_VT_RESIZE_REDRAW) t->resize_state = ST_VT_RESIZE_READY;
-            } else {
-                for (int row = 0; row < h; ++row)
-                    memcpy(t->active->rgb + ((size_t)(y + row) * width + x) * 3,
-                           patch + (size_t)row * w * 3, (size_t)w * 3);
+                decoded = t->frame_decoded = 1;
+            } else if (t->scroll.patch_count < 2) {
+                t->scroll.patches[t->scroll.patch_count++] = result;
+                patch = NULL;
+                decoded = 1;
             }
-            damage(t, (st_sixel_rect){x, y, w, h});
-            t->frame_decoded = 1;
         }
         free(patch);
     }
+    if (t->scroll.enabled && !decoded) t->scroll.failed = 1;
     rgb_end(t, GROUND);
 }
 
@@ -696,7 +849,10 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
     for (size_t i = 0; i < length; ++i) {
         unsigned char c = data[i]; screen *s = t->active;
         if (t->parser != GROUND && (c == 24 || c == 26)) {
-            if (t->compressed) rgb_end(t, GROUND);
+            if (t->compressed) {
+                if (t->scroll.enabled) t->scroll.failed = 1;
+                rgb_end(t, GROUND);
+            }
             if (t->parser == SIXEL || t->parser == SIXEL_ESC) st_sixel_cancel(s->sixel);
             t->parser = GROUND; continue;
         }
@@ -726,6 +882,7 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
                     t->parser = GROUND;
                 }
                 else if (c == 'q' && !t->prefix && !t->intermediate && !t->invalid) {
+                    if (t->scroll.enabled) lose_scroll_reference(&t->scroll);
                     if (s->rgb) { free(s->rgb); s->rgb = NULL; full_damage(t); }
                     t->frame_decoded = 0;
                     t->sixel_error = st_sixel_begin(s->sixel, t->params[0], t->params[1], t->params[2]);
@@ -773,7 +930,10 @@ int st_vt_feed(st_vt *t, const void *bytes, size_t length)
             break;
         case RGB24_ESC:
             if (c == '\\') rgb_finish(t);
-            else rgb_end(t, c == 27 ? STRING_ESC : STRING);
+            else {
+                if (t->scroll.enabled) t->scroll.failed = 1;
+                rgb_end(t, c == 27 ? STRING_ESC : STRING);
+            }
             break;
         case POINTER_ESC:
             if (c == '\\') pointer_finish(t);
@@ -809,7 +969,8 @@ const st_vt_cell *st_vt_cell_at(const st_vt *t, int row, int col)
 uint64_t st_vt_sixel_bytes(const st_vt *t) { return t ? t->sixel_bytes : 0; }
 int st_vt_sixel_in_progress(const st_vt *t)
 {
-    return t && (t->parser == SIXEL || t->parser == SIXEL_ESC || t->parser == RGB24 || t->parser == RGB24_ESC);
+    return t && (t->parser == SIXEL || t->parser == SIXEL_ESC || t->parser == RGB24 ||
+                 t->parser == RGB24_ESC || t->scroll.copy || t->scroll.patch_count);
 }
 int st_vt_render_rgb(const st_vt *t, uint8_t *rgb, size_t stride, st_vt_painter paint, void *user)
 {

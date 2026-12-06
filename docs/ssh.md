@@ -145,6 +145,14 @@ a reply. After negotiation, updates carry zlib-compressed, lossless RGB888
 rectangles. The first update at each size covers the entire canvas. Later
 updates use the exact pixel bounds of the changed region.
 
+Capable managed peers negotiate lossless vertical scroll copies by default.
+Xsixel can reuse exact pixels from the latest acknowledged frame and send the
+exposed rows as ordinary RGB rectangles. If the receiver loses its reference,
+Xsixel sends a full RGB refresh. Set `SIXEL_SCROLL_COPY=0` in the client's
+environment to disable copies in live sessions. Older peers keep their existing
+RGB or SIXEL path. Playback continues to support ordinary recordings and can
+reconstruct scroll copies from a recording with a complete reference frame.
+
 Xsixel caps desktop updates at 30 per second and combines changed rectangles
 between updates. In managed sessions, sixel-client acknowledges each update
 after decoding it. If two updates are still in flight, Xsixel waits for

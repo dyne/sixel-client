@@ -223,6 +223,9 @@ st_window *st_window_create(int width,int height,const char *font,st_vt_output o
         st_vt_enable_rgb24(w->vt, (int)lroundf(96.f * w->stats.display_scale));
         st_vt_enable_xsixel_resize(w->vt);
         st_vt_enable_xsixel_frame_acks(w->vt);
+        const char *scroll = getenv("SIXEL_SCROLL_COPY");
+        if (!scroll || strcmp(scroll, "0"))
+            st_vt_enable_xsixel_scroll(w->vt);
     }
     if(!SDL_StartTextInput(w->window))goto fail;
     return w;

@@ -154,9 +154,114 @@ static void xsixel_rgb24(void)
     st_vt_destroy(t);
 }
 
+static void xsixel_scroll(void)
+{
+    const char *full = "\033P=1;0;0;3;4;44reJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVk1dQVFIGAB5+Anc\033\\";
+    const char *bottom = "\033P=1;0;3;3;1;17reJyzsbWzd3B0cnYBAAsNAkE\033\\";
+    const char *top = "\033P=1;0;0;3;1;17reJyLio6JjYtPSEwCABBTA08\033\\";
+    const char *up = "\033[=1;1;0;0;3;4;0;3;1v";
+    const char *down = "\033[=1;2;0;0;3;4;1;3;0v";
+    st_sixel_config config = {4, 3, 1, 1, 256, 24, 24, 1024 * 1024};
+    sink out = {0};
+    st_vt *t = st_vt_create(&config, emit, &out);
+    CHECK(t);
+    st_vt_enable_rgb24(t, 96);
+    st_vt_enable_xsixel_frame_acks(t);
+    st_vt_enable_xsixel_scroll(t);
+    feed(t, "\033[=1u\033[=1w");
+    expect(&out, "\033[=1;1w\033[=1;96u");
+    feed(t, full);
+    CHECK(!st_vt_rgb24_pixels(t) && st_vt_sixel_in_progress(t));
+    feed(t, "\033[=1n");
+    expect(&out, "\033[=1n");
+    feed(t, up);
+    feed(t, bottom);
+    CHECK(st_vt_sixel_in_progress(t) && st_vt_rgb24_pixels(t)[0] == 0);
+    feed(t, "\033[=2n");
+    expect(&out, "\033[=2n");
+    for (int i = 0; i < 27; ++i) CHECK(st_vt_rgb24_pixels(t)[i] == i + 9);
+    CHECK(st_vt_rgb24_pixels(t)[35] == 68);
+    feed(t, down);
+    feed(t, top);
+    feed(t, "\033[=3n");
+    expect(&out, "\033[=3n");
+    CHECK(st_vt_rgb24_pixels(t)[0] == 90);
+    for (int i = 9; i < 36; ++i) CHECK(st_vt_rgb24_pixels(t)[i] == i);
+
+    feed(t, up); /* Stale frame 1. */
+    feed(t, bottom);
+    feed(t, "\033[=4n");
+    expect(&out, "\033[=4x");
+    CHECK(st_vt_rgb24_pixels(t)[0] == 90 && st_vt_rgb24_pixels(t)[35] == 35);
+    feed(t, top); /* Partial RGB cannot restore a bad reference. */
+    feed(t, "\033[=5n");
+    expect(&out, "\033[=5x");
+    feed(t, full);
+    feed(t, "\033[=6n");
+    expect(&out, "\033[=6n");
+    CHECK(st_vt_rgb24_pixels(t)[0] == 0);
+    feed(t, "\033[=1;6;0;0;3;4;1;4;0v");
+    feed(t, top);
+    feed(t, "\033[=7n");
+    expect(&out, "\033[=7x");
+    CHECK(st_vt_rgb24_pixels(t)[0] == 0);
+    CHECK(!st_vt_resize(t, 4, 3, 1, 1));
+    feed(t, up);
+    feed(t, bottom);
+    feed(t, "\033[=8n");
+    expect(&out, "\033[=8x");
+    CHECK(!st_vt_rgb24_pixels(t));
+
+    feed(t, full);
+    feed(t, "\033[=9n");
+    expect(&out, "\033[=9n");
+    feed(t, "\033[=1;9;0;0;3;4;0;3;1v");
+    feed(t, bottom);
+    CHECK(st_vt_sixel_in_progress(t));
+    feed(t, "\033Pq#1;2;100;0;0~\033\\");
+    CHECK(!st_vt_rgb24_pixels(t) && !st_vt_sixel_in_progress(t));
+    unsigned char sixel[36];
+    CHECK(!st_vt_render_rgb(t, sixel, 9, NULL, NULL));
+    CHECK(sixel[0] == 255 && !sixel[1] && !sixel[2]);
+    feed(t, "\033[=10n");
+    expect(&out, "\033[=10n");
+    feed(t, top);
+    feed(t, "\033[=11n");
+    expect(&out, "\033[=11x");
+    CHECK(!st_vt_rgb24_pixels(t));
+    feed(t, full);
+    feed(t, "\033[=12n");
+    expect(&out, "\033[=12n");
+    feed(t, "\033[=1;12;0;0;3;4;0;3;1v");
+    feed(t, bottom);
+    feed(t, "\033[=13n");
+    expect(&out, "\033[=13n");
+    CHECK(st_vt_rgb24_pixels(t)[0] == 9 && st_vt_rgb24_pixels(t)[35] == 68);
+    st_vt_destroy(t);
+
+    t = st_vt_create(&config, emit, &out);
+    CHECK(t);
+    st_vt_enable_rgb24_replay(t, 96);
+    feed(t, "\033[=1u\033[=1w");
+    expect(&out, "\033[=1;96u");
+    feed(t, up);
+    feed(t, bottom);
+    feed(t, "\033[=9n");
+    CHECK(!st_vt_rgb24_pixels(t)); /* Replay may start mid-reference. */
+    feed(t, full);
+    feed(t, "\033[=1n");
+    feed(t, up);
+    feed(t, bottom);
+    feed(t, "\033[=2n");
+    CHECK(st_vt_rgb24_pixels(t)[0] == 9 && st_vt_rgb24_pixels(t)[35] == 68);
+    expect(&out, "");
+    st_vt_destroy(t);
+}
+
 int main(void)
 {
     xsixel_rgb24();
+    xsixel_scroll();
     pointer_packets();
     xsixel_resize_packets();
     xsixel_frame_acknowledgements();

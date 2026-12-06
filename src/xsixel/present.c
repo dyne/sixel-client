@@ -3,6 +3,7 @@
 #include "xsixel.h"
 #include "pacing.h"
 #include "rgb24.h"
+#include "scroll-copy.h"
 #include "cursorstr.h"
 #include "pixmapstr.h"
 #include "servermd.h"
@@ -22,6 +23,9 @@ static enum { COLOR_FIXED, COLOR_ADAPTIVE, COLOR_HIGH } colorMode = COLOR_FIXED;
 
 static Bool damageUpdates = TRUE;
 Bool xsixelProbeRGB, xsixelRGB;
+Bool xsixelScroll;
+static unsigned char *reference;
+static unsigned referenceId, acknowledgedReference;
 static Bool localCursor;
 static Bool frameAcks;
 static Bool autoResize, sizePending;
@@ -129,8 +133,23 @@ xsixelUsesFrameAcks(void)
 void
 xsixelAcknowledgeFrame(ScreenPtr screen, unsigned id)
 {
-    if (xsixel_ack_frame(&pacing, id) && pending.x1 != pending.x2)
+    if (xsixel_ack_frame(&pacing, id)) {
+        if (id == referenceId)
+            acknowledgedReference = id;
+        if (pending.x1 != pending.x2)
+            watchOutput(screen);
+    }
+}
+
+void
+xsixelRejectFrame(ScreenPtr screen, unsigned id)
+{
+    if (xsixel_ack_frame(&pacing, id)) {
+        referenceId = acknowledgedReference = 0;
+        firstFrame = TRUE;
+        pending = (BoxRec){0, 0, width, height};
         watchOutput(screen);
+    }
 }
 
 /** Only the fixed palette can safely be shared by independently painted patches. */
@@ -165,6 +184,13 @@ setOutputGeometry(int w, int h, int cols, int rows, int cw, int ch)
     textHeight = rows * cellHeight;
     firstFrame = TRUE;
     sizePending = autoResize;
+    referenceId = acknowledgedReference = 0;
+    if (xsixelScroll) {
+        unsigned char *pixels = realloc(reference, (size_t)w * h * 3);
+        if (!pixels)
+            free(reference);
+        reference = pixels;
+    }
 }
 
 /** Reset per-display presentation state and allocate the encoder. */
@@ -298,6 +324,8 @@ xsixelStopOutput(void)
     palette = NULL;
     free(rgb);
     rgb = NULL;
+    free(reference);
+    reference = NULL;
 }
 
 /** Create a fresh color lookup for adaptive frames so cached indices cannot go stale. */
@@ -321,9 +349,65 @@ encodeFrame(int w, int h)
     return status;
 }
 
+static Bool
+encodeRGB(BoxRec box, unsigned id)
+{
+    int x = box.x1, y = box.y1, w = box.x2 - x, h = box.y2 - y;
+    if (!reference)
+        return xsixel_write_rgb24(stream, x, y, w, h, rgb);
+    size_t stride = (size_t)width * 3, patchStride = (size_t)w * 3;
+    unsigned char *prior = reference + (size_t)y * stride + (size_t)x * 3;
+    Span span = {0};
+    if (referenceId && referenceId == acknowledgedReference)
+        span = search(prior, rgb, stride, w, h);
+    Bool ok;
+    if (span.rows) {
+        char *base = NULL, *moved = NULL;
+        size_t baseSize = 0, moveSize = 0;
+        FILE *baseline = open_memstream(&base, &baseSize);
+        FILE *candidate = open_memstream(&moved, &moveSize);
+        Bool baseOK = baseline && xsixel_write_rgb24(baseline, x, y, w, h, rgb);
+        Bool moveOK = FALSE;
+        if (baseOK && candidate) {
+            int after = span.first + span.rows;
+            moveOK = fprintf(candidate, "\033[=1;%u;%d;%d;%d;%d;%d;%d;%dv",
+                             referenceId, x, y, w, h, span.first, span.rows,
+                             span.first + span.shift) >= 0;
+            if (span.first)
+                moveOK = xsixel_write_rgb24(candidate, x, y, w, span.first, rgb) && moveOK;
+            if (after < h)
+                moveOK = xsixel_write_rgb24(candidate, x, y + after, w, h - after,
+                                            rgb + (size_t)after * patchStride) && moveOK;
+        }
+        if (baseline)
+            baseOK = fclose(baseline) == 0 && baseOK;
+        if (candidate)
+            moveOK = fclose(candidate) == 0 && moveOK;
+        ok = FALSE;
+        if (baseOK) {
+            Bool useCopy = moveOK && moveSize < baseSize;
+            size_t size = useCopy ? moveSize : baseSize;
+            ok = fwrite(useCopy ? moved : base, 1, size, stream) == size;
+        }
+        free(base);
+        free(moved);
+        if (!baseOK)
+            ok = xsixel_write_rgb24(stream, x, y, w, h, rgb);
+    } else {
+        ok = xsixel_write_rgb24(stream, x, y, w, h, rgb);
+    }
+    if (ok) {
+        for (int row = 0; row < h; ++row)
+            memcpy(prior + row * stride, rgb + row * patchStride, patchStride);
+        referenceId = id;
+        acknowledgedReference = 0;
+    }
+    return ok;
+}
+
 /** Snapshot the most recent pixels inside the accumulated damage bounds. */
 static SIXELSTATUS
-encodeDamage(ScreenPtr screen)
+encodeDamage(ScreenPtr screen, unsigned id)
 {
     BoxRec box = pending;
     pending = (BoxRec){0};
@@ -356,7 +440,7 @@ encodeDamage(ScreenPtr screen)
         }
     }
     if (xsixelRGB)
-        return xsixel_write_rgb24(stream, box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, rgb)
+        return encodeRGB(box, id)
             ? SIXEL_OK : SIXEL_RUNTIME_ERROR;
     if (patch)
         fprintf(stream, "\033[?80l\033[%d;%dH", box.y1 / cellHeight + 1, box.x1 / cellWidth + 1);
@@ -380,13 +464,15 @@ preparePacket(ScreenPtr screen, Bool frame)
         pointerShape.pending = FALSE;
     }
     if (frame && sizePending) {
+        if (xsixelScroll)
+            fputs("\033[=1w", stream);
         fprintf(stream, "\033[=1;%d;%d;%d;%dt", width, height, columns, lines);
         sizePending = FALSE;
     }
     Bool encoded = TRUE;
     if (frame) {
         unsigned id = xsixel_begin_frame(&pacing, GetTimeInMillis(), frameAcks);
-        encoded = SIXEL_SUCCEEDED(encodeDamage(screen));
+        encoded = SIXEL_SUCCEEDED(encodeDamage(screen, id));
         if (encoded && id)
             fprintf(stream, "\033[=%un", id);
     }
