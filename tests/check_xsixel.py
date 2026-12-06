@@ -100,7 +100,7 @@ def server_config(root, port, remote_home, privileged):
     return config
 
 
-def main():
+def main(workload=None):
     client, payload, evidence = [Path(arg).resolve() for arg in sys.argv[1:4]]
     alternate = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
     evidence.mkdir(parents=True, exist_ok=True)
@@ -118,6 +118,7 @@ def main():
         expected = payload.read_bytes()
         privileged = os.getenv('SIXEL_TEST_SSHD_SUDO') == '1'
         config = server_config(root, port, remote_home, privileged)
+        daemon_port = port
         known = root / 'known_hosts'
         record = evidence / 'host.bin'
         replies = evidence / 'terminal.bin'
@@ -134,13 +135,17 @@ def main():
                    '--xsixel-log', diagnostics]
         sshd = xvfb = app = gui = local = remote = None
         try:
+            if workload:
+                port = workload.connect(port)
+                command[command.index('--port') + 1] = str(port)
+                command.extend(getattr(workload, 'client_arguments', []))
             daemon = [os.environ.get('SIXEL_TEST_SSHD', '/usr/sbin/sshd'), '-D', '-e', '-f', config]
             if privileged:
                 # The packaged daemon requires privileges to assign the PTY to the test account.
                 daemon = ['sudo', '-n', '--', *daemon]
             with (evidence / 'sshd.log').open('wb') as log:
                 sshd = subprocess.Popen(daemon, stdout=log, stderr=log)
-            wait(lambda: listening(port), sshd, 'OpenSSH listener', timeout=5)
+            wait(lambda: listening(daemon_port), sshd, 'OpenSSH listener', timeout=5)
 
             number = root / 'local-display'
             with number.open('wb') as fd, (evidence / 'xvfb.log').open('wb') as log:
@@ -262,6 +267,10 @@ def main():
             dpi = int(dpi_reply[1])
             assert abs(remote.screen().width_in_mms - pixel_width * 25.4 / dpi) <= 1
             cell_width, cell_height = pixel_width // columns, pixel_height // rows
+
+            if workload:
+                workload.run(local, remote, window, xterm, app, record, replies, evidence, directory)
+                return
 
             def resize_view(width, height):
                 window.configure(x=0, y=0, width=width, height=height)
@@ -563,6 +572,8 @@ def main():
                 local.close()
             stop(xvfb)
             stop(sshd)
+            if workload:
+                workload.close()
 
 
 if __name__ == '__main__':
