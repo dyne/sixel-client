@@ -108,6 +108,49 @@ static void xsixel_frame_acknowledgements(void)
     st_vt_destroy(t);
 }
 
+static void xsixel_sixel_plus(void)
+{
+    sink out = {0};
+    st_sixel_config config = {2, 3, 1, 1, 256, 24, 24, 1024 * 1024};
+    st_vt *t = st_vt_create(&config, emit, &out);
+    CHECK(t);
+    pointer_capture cursor = {0};
+    CHECK(!st_vt_set_pointer_handler(t, capture_pointer, &cursor));
+    st_vt_enable_rgb24(t, 192);
+    st_vt_enable_xsixel_resize(t);
+    st_vt_enable_xsixel_frame_acks(t);
+    feed(t, "\033[=1s");
+    expect(&out, "");
+
+    st_vt_enable_sixel_plus(t);
+    feed(t, "\033[=2s\033[=1");
+    expect(&out, "");
+    feed(t, "s");
+    expect(&out, "\033[=1;29;192s"); /* Scroll copies were disabled by the client. */
+    const char *rgb = "\033P=1;0;0;3;2;26reJxjYGRiZmFlY+fg5OLm4eXjFxAEAAPbAJo\033\\";
+    feed(t, "\033[=1;31s"); /* The server cannot select an unoffered feature. */
+    feed(t, rgb);
+    CHECK(!st_vt_rgb24_pixels(t));
+
+    feed(t, "\033[=1;1s\033[=1;3;2;3;2t\033P=1;0;0;0;0p\033\\");
+    CHECK(st_vt_xsixel_resize_state(t) == ST_VT_RESIZE_OFF && !cursor.calls);
+    feed(t, rgb);
+    CHECK(st_vt_rgb24_pixels(t) && st_vt_rgb24_pixels(t)[17] == 17);
+    feed(t, "\033[=1n\033[=1w\033[=1u");
+    expect(&out, "");
+    st_vt_destroy(t);
+
+    t = st_vt_create(&config, emit, &out);
+    CHECK(t);
+    st_vt_enable_rgb24_replay(t, 96);
+    feed(t, "\033[=1s\033[=1;1s\033[=1;3;2;3;2t");
+    feed(t, rgb);
+    CHECK(st_vt_recorded_geometry(t) && st_vt_rgb24_pixels(t));
+    CHECK(st_vt_rgb24_pixels(t)[17] == 17);
+    expect(&out, "");
+    st_vt_destroy(t);
+}
+
 static void xsixel_rgb24(void)
 {
     sink out = {0};
@@ -122,6 +165,7 @@ static void xsixel_rgb24(void)
     CHECK(!st_vt_rgb24_pixels(t));
     st_vt_enable_rgb24(t, 192);
     st_vt_enable_xsixel_frame_acks(t);
+    st_vt_enable_sixel_plus(t);
     feed(t, "\033[=1u");
     expect(&out, "\033[=1;192u");
     feed(t, patch);  /* A patch needs a full framebuffer at the current size. */
@@ -260,6 +304,7 @@ static void xsixel_scroll(void)
 
 int main(void)
 {
+    xsixel_sixel_plus();
     xsixel_rgb24();
     xsixel_scroll();
     pointer_packets();

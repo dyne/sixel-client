@@ -15,6 +15,7 @@
 typedef struct {
     const char *replay, *replies, *record, *report, *xsixel_log;
     int width, height;
+    bool sixel_plus;
     st_ssh_config ssh;
     const st_connect_form *form;
 } launch_options;
@@ -223,7 +224,8 @@ static int run_terminal(const launch_options *options, const char *font, char *m
         result = 1;
         goto cleanup;
     }
-    window = st_window_create(options->width, options->height, font, output, &dest, config.xsixel != 0);
+    window = st_window_create(options->width, options->height, font, output, &dest,
+                              config.xsixel || options->sixel_plus);
     if (!window) {
         result = session_error(message, "Window: %s", SDL_GetError());
         goto cleanup;
@@ -438,6 +440,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--session-report") && i + 1 < argc) options.report = argv[++i];
         else if (!strcmp(argv[i], "--command") && i + 1 < argc) options.ssh.command = argv[++i];
         else if (!strcmp(argv[i], "--xsixel")) options.ssh.xsixel = 1;
+        else if (!strcmp(argv[i], "--sixel-plus")) options.sixel_plus = true;
         else if (!strcmp(argv[i], "--window-manager") && i + 1 < argc) options.ssh.window_manager = argv[++i];
         else if (!strcmp(argv[i], "--xsixel-log") && i + 1 < argc) options.xsixel_log = argv[++i];
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
@@ -446,7 +449,8 @@ int main(int argc, char **argv)
         else {
             fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--no-compress] [--command STRING | --xsixel]]\n"
                   "Common: [--size 800x600] [--font FILE]\n"
-                  "Xsixel: [--window-manager NAME] [--xsixel-log FILE]\n", stderr);
+                  "Xsixel: [--window-manager NAME] [--xsixel-log FILE]\n"
+                  "Manual Xsixel: --sixel-plus with --command STRING\n", stderr);
             return 2;
         }
     }
@@ -456,6 +460,10 @@ int main(int argc, char **argv)
         options.width < 64 || options.height < 64 || options.width > 8192 || options.height > 8192)) return 2;
     if (options.ssh.xsixel && options.ssh.command) {
         fputs("--xsixel and --command cannot be combined.\n", stderr);
+        return 2;
+    }
+    if (options.sixel_plus && !options.ssh.command) {
+        fputs("--sixel-plus requires an SSH --command that runs Xsixel.\n", stderr);
         return 2;
     }
     if (options.xsixel_log && !options.ssh.xsixel) {

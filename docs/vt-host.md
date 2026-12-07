@@ -55,8 +55,29 @@ Unsupported control strings use constant parser storage. SIXEL allocation and nu
 limits remain those of the core. On a decoder error `feed` returns its error
 and consumes the remaining string through cancellation/ST before recovery.
 
-Managed Xsixel sends `CSI = 1 u` before its startup device query. An opted-in
-client replies `CSI = 1 ; dpi u`. Version 1 accepts
+## SIXEL+
+
+Xsixel sends `CSI = 1 s` before querying standard primary device attributes.
+A SIXEL+ version 1 client replies `CSI = 1 ; mask ; dpi s` before its primary
+device attributes reply. `dpi` is an integer from 48 through 768. The mask
+adds the following values for supported features.
+
+| Bit value | Feature |
+|---|---|
+| 1 | Lossless RGB24 rectangles and preferred X11 DPI |
+| 2 | Vertical scroll copies |
+| 4 | Decoded-frame acknowledgments and adaptive pacing |
+| 8 | Local pointer shapes and hotspots |
+| 16 | Live desktop resize |
+
+Xsixel replies `CSI = 1 ; selectedMask s` before sending extended data. It
+selects from the advertised bits and honors its command-line overrides.
+Scroll copies require bits 1 and 4. A terminal that sends only standard
+device attributes (including SIXEL feature 4) receives plain SIXEL.
+
+For compatibility, the old `CSI = 1 u` query and `CSI = 1 ; dpi u` reply
+remain available. The managed client can answer either query. Frame payload
+formats are shared by both handshakes. RGB24 accepts
 `DCS = 1 ; x ; y ; width ; height ; compressedBytes r payload ST`.
 Coordinates are zero-based drawable pixels. The payload is unpadded base64 of
 a single zlib stream containing packed RGB888 rows, top to bottom. A rectangle
@@ -66,9 +87,10 @@ length is bounded by the raw byte count plus one quarter of that count and
 terminator, checksum and both lengths before committing any pixels or sending
 a frame acknowledgement. Each new canvas starts with a full rectangle.
 
-A managed client offering scroll copies also sends `CSI = 1 ; 1 w` before
-its regular RGB reply. Xsixel acknowledges support with `CSI = 1 w` before
-announcing canvas geometry. A copy uses
+With the legacy handshake, a client offering scroll copies sends
+`CSI = 1 ; 1 w` before its RGB reply. In either handshake, Xsixel announces
+the active scroll stream with `CSI = 1 w` before announcing canvas geometry.
+A copy uses
 `CSI = 1 ; reference ; x ; y ; width ; height ; destinationRow ; rows ; sourceRow v`.
 The box uses the same drawable coordinates as RGB rectangles. Both row offsets
 are relative to its top edge. Source and destination spans stay within the box.

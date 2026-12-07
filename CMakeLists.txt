@@ -15,6 +15,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     DEPENDS tools/build-xsixel.sh tools/static-sources.txt tools/xsixel-sources.txt
       src/xsixel/InitInput.c src/xsixel/InitOutput.c src/xsixel/present.c
       src/xsixel/sixel.c src/xsixel/xsixel.h src/xsixel/rgb24.c src/xsixel/rgb24.h
+      src/xsixel/sixel-plus.h src/xsixel/pacing.c src/xsixel/pacing.h src/xsixel/scroll-copy.h
       src/xsixel/meson.build src/xsixel/man/Xsixel.man
     USES_TERMINAL VERBATIM)
   add_custom_target(xsixel DEPENDS "${xsixel_output}")
@@ -203,6 +204,11 @@ if(BUILD_TESTING)
     if(SIXEL_DESKTOP_TESTS)
       if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR "SIXEL_DESKTOP_TESTS requires Linux")
+      endif()
+      if(DEFINED xsixel_binary_${CMAKE_HOST_SYSTEM_PROCESSOR})
+        add_test(NAME xsixel-protocol COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_xsixel_protocol.py"
+          "${xsixel_binary_${CMAKE_HOST_SYSTEM_PROCESSOR}}")
+        set_tests_properties(xsixel-protocol PROPERTIES TIMEOUT 65)
       endif()
       if(SIXEL_SSH_TESTS)
         add_test(NAME ssh-gui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ssh_gui.py"
