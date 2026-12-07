@@ -148,15 +148,9 @@ the producer exits. For synthetic streams, append the separately recorded
 Interleave expected input/query handling at the recorded host offsets rather
 than injecting recorded responses into the renderer.
 
-## Actual platform coverage
+## Capture environment
 
-Build, verification and delivery target Linux. The Linux Release
-configure/build and CTest fixture contract pass.
-
-A virtual Linux X11 desktop is available through Xvfb. The pinned xterm
-captures exercised real XTEST keyboard and pointer input there, including a
-gallery click and exit. The current shell is a tty session with neither
-`DISPLAY` nor `WAYLAND_DISPLAY` exported, so a physical or user-visible desktop
-is not selected or verified. The SDL3 and final Linux desktop acceptance checks
-remain required in later milestones; the reference capture does not establish
-those results.
+These fixtures were recorded on Linux in a virtual X11 desktop. The pinned
+xterm received keyboard and pointer events through XTEST, including a gallery
+click and exit. For tests of the application itself, see [SDL rendering and
+input](linux-desktop.md#native-verification) and [desktop sessions over SSH](ssh.md#controlled-tests).

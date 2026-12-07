@@ -1,18 +1,23 @@
 # SSH connections
 
-The desktop build requires libssh2 development headers and its runtime library
-(tested: Debian libssh2 1.11.1, OpenSSL backend). The portable headless build
-still needs no network library. Existing replay arguments continue to work.
+Use your existing SSH account to open a desktop, start a shell or run a command.
+All three use your usual SSH port. A managed desktop starts Xsixel under your
+remote account and carries its display and input over that connection.
 
 ## Connection form
 
-Run `sixel-client` without arguments to open the form. Enter the host, remote
+Run `sixel-desktop` without arguments to open the form. Enter the host, remote
 username, and port, then point the form at your private key and OpenSSH
 `known_hosts` file. The default paths are `~/.ssh/id_ed25519` and
 `~/.ssh/known_hosts`. File paths starting with `~/` resolve from your home
 directory. These fields stay filled while this instance is open.
 
-Leave **Command** empty for an interactive shell. Enter a command such as
+Select **Start an Xsixel X11 session** for a desktop. Leave **Window manager**
+blank for Window Maker, or enter an installed executable such as `openbox`.
+If the checkbox is missing, this build has no embedded Xsixel. See
+[Get the app](../README.md#get-the-app) for a desktop-capable package or build.
+
+For an interactive shell, clear the checkbox and leave **Command** empty. Enter a command such as
 `uname -a` to run it on the remote host. The terminal keeps the output visible
 after the command exits and shows the exit status in the window title. Close
 the terminal window to return to the connection form.
@@ -20,14 +25,19 @@ the terminal window to return to the connection form.
 ## Command line
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-./build/sixel-client alice@server.example --identity /absolute/path/id_ed25519 \
+sixel-desktop alice@server.example --identity /absolute/path/id_ed25519 \
   --known-hosts /absolute/path/known_hosts --port 2222
 ```
 
 Add `--command 'uname -a'` to run one remote command. This returns the remote
 exit status. Use `--record-host FILE` to save the resulting VT stream.
+
+Add `--xsixel` instead of `--command` to start your window manager.
+
+## SSH keys and host verification
+
+Your account’s public key must be authorized on the remote machine. Keep the
+matching private key on the computer running sixel-desktop.
 
 The client supports an unencrypted OpenSSH-format Ed25519 private key in a
 selected file. This format was tested against OpenSSH. Keep private key files
@@ -74,57 +84,38 @@ delivery, see [Linux desktop over SSH](linux-workflow.md).
 
 ## Embedded Xsixel
 
-The official Windows installer includes Xsixel for x86_64 and AArch64 Linux
-SSH hosts. The connection form selects **Start an Xsixel X11 session** by
-default on Windows. Leave **Window manager** blank to use Window Maker, or
+The Windows and macOS releases include Xsixel for x86-64 and AArch64 Linux
+SSH hosts. On Linux, [build with Xsixel](linux-desktop.md#build-with-xsixel). The connection form selects **Start an Xsixel X11 session** by
+default in the Windows and macOS packages. Leave **Window manager** blank to use Window Maker, or
 enter the executable name of an installed foreground window manager, such as
 `openbox`. Clear the Xsixel checkbox to open a shell or use **Command (optional)**.
-The host still needs the window manager and X11 runtime tools listed below.
 
 The GitHub release also contains standalone `xsixel-linux-x86_64.tar.gz` and
 `xsixel-linux-aarch64.tar.gz` archives for manual installation. Each archive
 contains the same static Xsixel binary embedded in Windows Setup.
 
-Configure the client with one or more Linux Xsixel executables. Install the
-`zstd` command and a Zstd development package with the static CMake target.
-You can build the payload with the [Xsixel target](#building-xsixel) below.
-On Windows, enable the optional vcpkg manifest feature with
-`-DVCPKG_MANIFEST_FEATURES=xsixel` to install both Zstd and its build-time tool.
-
-```sh
-cmake -S . -B build \
-  '-DSIXEL_XSIXEL_BINARIES=/path/to/x86_64/Xsixel;/path/to/aarch64/Xsixel'
-cmake --build build --config Release
-```
-
-The build reads the ELF headers and embeds one Zstd-compressed executable per
-architecture with [incbin](https://github.com/graphitemaster/incbin). Supported
-payload architectures are x86_64, AArch64, ARM hard-float and RISC-V 64-bit.
-The authenticated SSH host reports its architecture before the client selects
-a payload. `SIXEL_XSIXEL_BINARY` is also available for a single executable.
-
 Select **Start an Xsixel X11 session** in the connection form or run:
 
 ```sh
-./build/sixel-client user@host --identity "$HOME/.ssh/id_ed25519" \
+sixel-desktop user@host --identity "$HOME/.ssh/id_ed25519" \
   --known-hosts "$HOME/.ssh/known_hosts" --xsixel --xsixel-log xsixel.log
 ```
 
 The client verifies the host, authenticates, decompresses Xsixel locally and
-uploads it via SCP. It creates `~/.local/lib/sixel-client/` as needed, stages the
-upload there and atomically installs it as `~/.local/lib/sixel-client/Xsixel`
+uploads it via SCP. It creates `~/.local/lib/sixel-desktop/` as needed, stages the
+upload there and atomically installs it as `~/.local/lib/sixel-desktop/Xsixel`
 with mode `0700`.
 The SSH host needs a home directory that allows executable files, legacy
 SCP support, at least two SSH session channels, `xauth`, the chosen window manager,
 `xkbcomp`, XKB data and X11 fonts including `fixed`. A dynamically linked Xsixel also
-needs its shared libraries on the host. See [the Xsixel build and runtime dependencies](https://github.com/jaromil/xlibre/blob/97e112799/hw/xsixel/README.md).
+needs its shared libraries on the host. Desktop sessions run with your SSH account’s permissions. Xsixel listens on a local X11 socket with TCP disabled.
 
 Xsixel chooses a free local display, uses a private Xauthority cookie and
 renders directly into the SSH PTY. Once the display is ready, the launcher
 starts the selected window manager. Open a terminal or other applications from
 the window manager as needed. Closing the last application leaves the desktop
 connected. To end the session, exit the window manager or close
-the sixel-client window. The installed binary persists between
+the sixel-desktop window. The installed binary persists between
 sessions. The authority file and upload staging are removed on exit or
 disconnect. Xsixel starts at the initial terminal grid size. While you resize
 the client window, the last desktop frame scales to fit. After 250 ms without
@@ -154,7 +145,7 @@ RGB or SIXEL path. Playback continues to support ordinary recordings and can
 reconstruct scroll copies from a recording with a complete reference frame.
 
 Xsixel caps desktop updates at 30 per second and combines changed rectangles
-between updates. In managed sessions, sixel-client acknowledges each update
+between updates. In managed sessions, sixel-desktop acknowledges each update
 after decoding it. If two updates are still in flight, Xsixel waits for
 feedback and slows toward 15 updates per second. It can go lower when delivery
 is slower and gradually speeds up when acknowledgements keep up again.
@@ -183,13 +174,13 @@ scroll copy.
 - In automatic mode, `-rgb24` also permits the legacy RGB24 handshake so an
   older client and launcher can still use their supported extensions.
 
-The managed `sixel-client --xsixel` session advertises SIXEL+ automatically.
+The managed `sixel-desktop --xsixel` session advertises SIXEL+ automatically.
 For a server you installed yourself, pass `--sixel-plus` to the client and run
 Xsixel as the foreground remote command. This example starts a display with a
 preconfigured Xauthority file and keeps RGB updates while disabling scroll copies.
 
 ```sh
-sixel-client user@host --identity key --known-hosts known_hosts --sixel-plus \
+sixel-desktop user@host --identity key --known-hosts known_hosts --sixel-plus \
   --command 'exec Xsixel :90 -nolisten tcp -auth "$HOME/.Xauthority" -sixel-plus -no-scroll-copy'
 ```
 
@@ -199,7 +190,7 @@ Xsixel and the window manager send stderr through a separate SSH channel. CLI
 sessions write it to local stderr by default, or append it to the path
 passed via `--xsixel-log`. The connection form appends to `xsixel.log` in
 the application's data directory. On Linux this is normally
-`${XDG_DATA_HOME:-$HOME/.local/share}/dyne/sixel-client/`.
+`${XDG_DATA_HOME:-$HOME/.local/share}/dyne/sixel-desktop/`.
 
 With the remote dependencies installed locally, configure both
 `SIXEL_SSH_TESTS=ON` and `SIXEL_DESKTOP_TESTS=ON` to enable the loopback Xsixel
@@ -218,6 +209,24 @@ desktop generates no SIXEL output. Linux CI runs this check on x86_64 and saves
 
 ### Building Xsixel
 
+Configure the client with one or more Linux Xsixel executables. Install the
+`zstd` command and a Zstd development package with the static CMake target.
+You can also build the payload from source using the Xsixel target below.
+On Windows, enable the optional vcpkg manifest feature with
+`-DVCPKG_MANIFEST_FEATURES=xsixel` to install both Zstd and its build-time tool.
+
+```sh
+cmake -S . -B build \
+  '-DSIXEL_XSIXEL_BINARIES=/path/to/x86_64/Xsixel;/path/to/aarch64/Xsixel'
+cmake --build build --config Release
+```
+
+The build reads the ELF headers and embeds one Zstd-compressed executable per
+architecture with [incbin](https://github.com/graphitemaster/incbin). Supported
+payload architectures are x86_64, AArch64, ARM hard-float and RISC-V 64-bit.
+The authenticated SSH host reports its architecture before the client selects
+a payload. `SIXEL_XSIXEL_BINARY` is also available for a single executable.
+
 On a Linux build host, install CMake, Ninja, Meson, Make, pkg-config, Python 3,
 curl, tar and binutils. Use the same dyne/musl SDK as the static client build.
 Pass the SDK's C compiler path, or pass the `CC` output from `dyne/musl-action`.
@@ -235,7 +244,7 @@ is statically linked. Hosts still need an XKB compiler, keyboard data, and
 terminal and font data for the installed applications.
 
 The build takes its XLibre headers and server core from the checksum-pinned
-stable release in [xsixel-sources.txt](../tools/xsixel-sources.txt). When updating
+stable release in [xsixel-sources.txt](https://github.com/dyne/sixel-desktop/blob/main/tools/xsixel-sources.txt). When updating
 the pin, test the vendored backend against the new release's internal APIs.
 Set `SIXEL_STATIC_SOURCES` to share a download cache across builds.
 

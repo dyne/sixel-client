@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sixel-client-${{ github.workflow }}-${{ github.ref }}
+  group: sixel-desktop-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -235,14 +235,14 @@ jobs:
         with:
           name: xsixel-ssh-evidence
           path: |
-            ${{ runner.temp }}/static/xsixel-client/xsixel-evidence/xsixel-confirmation.png
-            ${{ runner.temp }}/static/xsixel-client/xsixel-evidence/*.log
-            ${{ runner.temp }}/static/xsixel-client/Testing/Temporary/LastTest.log
+            ${{ runner.temp }}/static/xsixel-integration/xsixel-evidence/xsixel-confirmation.png
+            ${{ runner.temp }}/static/xsixel-integration/xsixel-evidence/*.log
+            ${{ runner.temp }}/static/xsixel-integration/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-linux-${{ matrix.arch }}
-          path: ${{ runner.temp }}/release/sixel-client-linux-${{ matrix.arch }}.tar.gz
+          path: ${{ runner.temp }}/release/sixel-desktop-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           compression-level: 0
 
@@ -305,30 +305,30 @@ jobs:
         run: |
           stage="$RUNNER_TEMP/Mac app"
           cmake --install build-macos --prefix "$stage"
-          app="$stage/sixel-client.app"
+          app="$stage/sixel-desktop.app"
           resources="$app/Contents/Resources"
           for notice in build-macos/vcpkg_installed/"$TRIPLET"/share/*/copyright; do
             port=$(basename "$(dirname "$notice")")
             cp "$notice" "$resources/licenses/$port.txt"
           done
           codesign --force --sign - "$app"
-          archive="$RUNNER_TEMP/sixel-client-macos-$ARCH.zip"
+          archive="$RUNNER_TEMP/sixel-desktop-macos-$ARCH.zip"
           ditto -c -k --keepParent "$app" "$archive"
           ditto -x -k "$archive" "$RUNNER_TEMP/relocated"
-          app="$RUNNER_TEMP/relocated/sixel-client.app"
-          client="$app/Contents/MacOS/sixel-client"
+          app="$RUNNER_TEMP/relocated/sixel-desktop.app"
+          client="$app/Contents/MacOS/sixel-desktop"
           codesign --verify --strict "$app"
           plutil -lint "$app/Contents/Info.plist"
           lipo "$client" -verify_arch "$ARCH"
           otool -L "$client" | tail -n +2 | awk '$1 !~ /^\/(System\/Library|usr\/lib)\// { print; exit 1 }'
           cmp assets/fonts/DejaVuSansMono.ttf "$app/Contents/Resources/fonts/DejaVuSansMono.ttf"
-          test "$("$client" --version)" = "sixel-client $VERSION"
+          test "$("$client" --version)" = "sixel-desktop $VERSION"
           diff -u <(printf '%s\n' x86_64 aarch64) <("$client" --xsixel-architectures)
           SDL_VIDEO_DRIVER=cocoa python3 tests/check_macos_app.py "$client"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-macos-${{ matrix.arch }}
-          path: ${{ runner.temp }}/sixel-client-macos-${{ matrix.arch }}.zip
+          path: ${{ runner.temp }}/sixel-desktop-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -380,14 +380,14 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'setup-fixture-stage'
           $output = Join-Path $env:RUNNER_TEMP 'setup-fixture'
           $bin = (New-Item -ItemType Directory -Path (Join-Path $stage bin)).FullName
-          $fonts = (New-Item -ItemType Directory -Path (Join-Path $stage 'share/sixel-client/fonts')).FullName
+          $fonts = (New-Item -ItemType Directory -Path (Join-Path $stage 'share/sixel-desktop/fonts')).FullName
           $fixture = Join-Path $env:WINDIR 'System32/where.exe'
-          Copy-Item -LiteralPath $fixture -Destination (Join-Path $bin 'sixel-client.exe')
-          Copy-Item -LiteralPath $fixture -Destination (Join-Path $bin 'sixel-client-gui.exe')
+          Copy-Item -LiteralPath $fixture -Destination (Join-Path $bin 'sixel-desktop.exe')
+          Copy-Item -LiteralPath $fixture -Destination (Join-Path $bin 'sixel-desktop-gui.exe')
           Copy-Item -LiteralPath assets/fonts/DejaVuSansMono.ttf -Destination $fonts
           Copy-Item -LiteralPath LICENSE -Destination $stage
           ./tools/windows/build-installer.ps1 -Version 0.0.1 -Stage $stage -OutputDirectory $output
-          ./tests/check_windows_installer.ps1 -Installer (Join-Path $output 'sixel-client-windows-x86_64-setup.exe') -Version 0.0.1 -Fixture
+          ./tests/check_windows_installer.ps1 -Installer (Join-Path $output 'sixel-desktop-windows-x86_64-setup.exe') -Version 0.0.1 -Fixture
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: microsoft/vcpkg
@@ -462,7 +462,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $build = Join-Path $env:RUNNER_TEMP build
           cmake --build $build --config Release --target win-installer
-          $installer = Join-Path $build 'installer/sixel-client-windows-x86_64-setup.exe'
+          $installer = Join-Path $build 'installer/sixel-desktop-windows-x86_64-setup.exe'
           $receipt = Join-Path $build 'installer/windows-installer.json'
           ./tests/check_windows_installer.ps1 -Installer $installer -Version $env:VERSION -Receipt $receipt -XsixelArchitectures x86_64,aarch64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -475,7 +475,7 @@ jobs:
         with:
           name: release-windows-x86_64
           path: |
-            ${{ runner.temp }}/build/installer/sixel-client-windows-x86_64-setup.exe
+            ${{ runner.temp }}/build/installer/sixel-desktop-windows-x86_64-setup.exe
             ${{ runner.temp }}/build/installer/windows-installer.json
           if-no-files-found: error
           compression-level: 0
@@ -504,8 +504,8 @@ jobs:
             printf 'A newer main revision will run the release workflow.\n'
             exit 0
           fi
-          windows=sixel-client-windows-x86_64-setup.exe
-          assets=(sixel-client-linux-x86_64.tar.gz "$windows" sixel-client-macos-{arm64,x86_64}.zip xsixel-linux-x86_64.tar.gz xsixel-linux-aarch64.tar.gz)
+          windows=sixel-desktop-windows-x86_64-setup.exe
+          assets=(sixel-desktop-linux-x86_64.tar.gz "$windows" sixel-desktop-macos-{arm64,x86_64}.zip xsixel-linux-x86_64.tar.gz xsixel-linux-aarch64.tar.gz)
           for asset in "${assets[@]}"; do
             test -s "$asset"
           done

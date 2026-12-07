@@ -1,20 +1,39 @@
-# Linux SDL3 replay client
+# Build sixel-desktop on Linux
 
-Build with a C11 compiler, CMake >= 3.20, SDL3 >= 3.2 and SDL3_ttf >= 3.2:
+Build with a C11 compiler, CMake >= 3.20, SDL3 >= 3.2 and SDL3_ttf >= 3.2, zlib and libssh2 development files. The test suite also uses Python 3.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
-./build/sixel-client --replay tests/fixtures/producers/still-caption/host.bin
+./build/sixel-desktop --replay tests/fixtures/producers/still-caption/host.bin
 ```
 
 Omit the launcher flag if ccache is unavailable. `--size 1280x720` requests a
 window size; SDL's measured drawable determines the framebuffer. `--font FILE`
 chooses a font and `--replies FILE` records generated replies/input separately
-from the replay stream. Input is encoded but there is no network connection in
-this milestone. Close the desktop window to exit. Files are streamed in bounded
+from the replay stream. Replay reads the local file and needs no SSH connection. Close the desktop window to exit. Files are streamed in bounded
 chunks and the last frame remains interactive after EOF.
+
+## Build with Xsixel
+
+For a managed desktop, download the standalone Xsixel archive for the
+**remote Linux machine’s architecture** from the [release you’re building](https://github.com/dyne/sixel-desktop/releases).
+Extract the archive locally. Install the `zstd` command and the Zstd
+development package, then point CMake at the extracted executable.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DSIXEL_XSIXEL_BINARY=/absolute/path/to/Xsixel
+cmake --build build
+./build/sixel-desktop
+```
+
+Select **Start an Xsixel X11 session** in the connection form.
+The app uploads Xsixel when you connect. To include several host architectures
+in one build, use [the multi-architecture build instructions](ssh.md#building-xsixel).
+
+## Fonts and installation
 
 The default bundled font is unmodified DejaVu Sans Mono from fonts-dejavu-core
 2.37-8. Its Bitstream Vera permission notice and the Debian package's copyright
@@ -26,7 +45,7 @@ missing from this font display its missing-glyph box. Complete font fallback
 and complex emoji shaping are outside the supported subset.
 
 `cmake --install build --prefix /desired/prefix` installs the executable and
-font/notice under `share/sixel-client/fonts`. The executable first looks there
+font/notice under `share/sixel-desktop/fonts`. The executable first looks there
 relative to its own `bin/` directory, then uses the source font for build-tree
 runs. `--font` remains available. Runtime dependencies must also be present:
 SDL3, SDL3_ttf, FreeType, HarfBuzz and their platform/system dependencies. This
@@ -93,7 +112,7 @@ Alternatively run the native matrix explicitly:
 
 ```sh
 python3 tests/check_sdl.py build/sixel-sdl-scenario tests/fixtures \
-  /absolute/evidence assets/fonts/DejaVuSansMono.ttf --client build/sixel-client
+  /absolute/evidence assets/fonts/DejaVuSansMono.ttf --client build/sixel-desktop
 ```
 
 When Python Xlib is extracted locally, set `PYTHONPATH` to its dist-packages

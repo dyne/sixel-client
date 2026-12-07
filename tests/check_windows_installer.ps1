@@ -178,8 +178,8 @@ $app = $null
 try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $app = Get-Process -Name sixel-client -ErrorAction SilentlyContinue |
-            Where-Object { (Full-Path $_.Path) -ieq $client -and $_.MainWindowTitle -ceq 'sixel-client | Connect' } |
+        $app = Get-Process -Name sixel-desktop -ErrorAction SilentlyContinue |
+            Where-Object { (Full-Path $_.Path) -ieq $client -and $_.MainWindowTitle -ceq 'sixel-desktop | Connect' } |
             Select-Object -First 1
         if ($app) { break }
         Start-Sleep -Milliseconds 200
