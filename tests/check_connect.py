@@ -40,7 +40,7 @@ def named_window(connection, title, *earlier):
 
 
 def painted_form(connection, *earlier):
-    window = named_window(connection, 'sixel-client | Connect', *earlier)
+    window = named_window(connection, 'sixel-desktop | Connect', *earlier)
     try:
         if window and native_rgb(window, 1, 1, connection) == bytes((17, 22, 27)):
             return window

@@ -335,7 +335,7 @@ int st_connect_prompt(st_connect_form *form, const char *font, const char *messa
         {"Known hosts", "Path to your known_hosts file", form->known_hosts, sizeof(form->known_hosts)}
     }, .form = form, .message = message, .error = error};
     int result = -1;
-    p.window = SDL_CreateWindow("sixel-client | Connect", FORM_WIDTH, FORM_HEIGHT,
+    p.window = SDL_CreateWindow("sixel-desktop | Connect", FORM_WIDTH, FORM_HEIGHT,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!p.window || !SDL_SetWindowMinimumSize(p.window, MIN_WIDTH, MIN_HEIGHT)) goto cleanup;
     p.renderer = SDL_CreateRenderer(p.window, NULL);

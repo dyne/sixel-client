@@ -7,7 +7,7 @@ pinned in [xsixel-sources.txt](../../tools/xsixel-sources.txt). Both cell and
 pixel SGR mouse reports use Xsixel's parser to preserve button releases
 with the SDK's ncurses.
 
-The sixel-client build downloads the pinned XLibre source and adds this
+The sixel-desktop build downloads the pinned XLibre source and adds this
 directory as a Meson target in a temporary build tree. See
 [Building Xsixel](../../docs/ssh.md#building-xsixel) for the dyne/musl toolchain
 and build commands.

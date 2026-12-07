@@ -1,105 +1,75 @@
-# sixel-client
+# sixel-desktop
 
-A SIXEL terminal client for Linux, macOS and Windows. The streaming decoder and
-indexed image/palette core match the captured xterm profiles. A streaming
-headless VT host provides text cells, SIXEL dispatch, capability replies and
-terminal input encoding. The SDL3 desktop client replays local VT files with
-text, graphics and input. Launch it without arguments to open the SSH
-connection form. It can start an interactive shell or run a command using a
-private key and an enrolled host key. Builds with an embedded Xsixel can also
-open a remote X11 session. Xsixel uses standard SIXEL with ordinary terminals
-and negotiates SIXEL+ with peers that advertise extended desktop features,
-including lossless 24-bit RGB and HiDPI rendering. See [SSH setup](docs/ssh.md).
-The [Linux desktop workflow](docs/linux-workflow.md) and
-[Linux bundle recipe](docs/linux-delivery.md) cover si and Xsixel/Window Maker.
+Open a Linux desktop over SSH. If you have an SSH login and an X11 window
+manager on the remote machine, you can run graphical applications from your
+own computer. The screen, keyboard and mouse all use the same SSH connection.
+SSH is the only service you need to expose. There’s no separate remote
+desktop server to configure or extra port to open.
 
-The `sixel-core` static library uses only the C runtime, with no X11, Xt, SDL or
-network dependency. Its per-session API exposes explicit cursor, scroll and
-damage callbacks and composes indexed graphic layers into caller-owned RGB
-pixels. See [decoder API and provenance](docs/decoder-provenance.md).
-The `sixel-vt` library uses zlib for managed RGB updates. It exposes a text grid and
-RGB composition with a caller-supplied glyph painter; see the
-[supported VT subset and replay contract](docs/vt-host.md).
+The app starts a fresh desktop for your account. It brings its own X server,
+Xsixel, uploads it to your home directory and runs it for the session.
+Choose applications from your window manager’s menu. Logging out of the
+window manager or closing the connection ends that desktop.
 
-## macOS
+## Get the app
 
-The macOS release archives are `sixel-client-macos-arm64.zip` for Apple Silicon
-and `sixel-client-macos-x86_64.zip` for Intel (macOS 15 or later). Unzip the
-matching archive, move `sixel-client.app` to Applications, and open it to
-connect. The app uses the Mac's drawable pixels for Retina rendering. Both
-packages include Xsixel for x86-64 and AArch64 Linux SSH hosts. The bundles
-use an ad-hoc signature and have no Apple notarization.
+Choose a package for the computer you’re connecting **from** on the
+[releases page](https://github.com/dyne/sixel-desktop/releases/latest).
 
-To build locally with Homebrew dependencies:
+| Your computer | How to start |
+| --- | --- |
+| Windows x64 | Run the Setup installer, then open the app from the Start menu. Setup installs for your account. |
+| macOS 15 or later | Download the Apple Silicon (`arm64`) or Intel (`x86_64`) zip, unzip it and move the app to Applications. The app is ad-hoc signed and has no Apple notarization. |
+| Linux | For a remote desktop, [build with Xsixel](docs/linux-desktop.md#build-with-xsixel). The [prebuilt x86-64 archive](docs/linux-delivery.md) supports SSH terminal sessions and local replay. |
 
-```sh
-brew install cmake ninja sdl3 sdl3_ttf libssh2
-cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix)"
-cmake --build build-macos
-ctest --test-dir build-macos --output-on-failure
-open build-macos/sixel-client.app
-```
+The Windows and macOS packages include Xsixel for both x86-64 and AArch64
+Linux hosts. Choose the app for your own computer. It selects the matching
+Xsixel when you connect.
 
-The basic source build supports replay and SSH. To include the managed
-desktop, install `zstd` and pass `-DSIXEL_XSIXEL_BINARIES="/absolute/x86_64/Xsixel;/absolute/aarch64/Xsixel"`
-when configuring. Use the Linux server binaries from the matching release.
-The executable inside the app also accepts the CLI options, for example
-`/Applications/sixel-client.app/Contents/MacOS/sixel-client --replay capture.bin`.
+## Connect to your first desktop
 
-## Windows x64
+1. **Check the remote machine.** You need an SSH account and an installed X11
+   window manager. Window Maker (`wmaker`) is the default. Openbox also works
+   as a foreground window manager. On a minimal Linux install, check for
+   `scp`, `xauth`, `xkbcomp`, XKB keyboard data and the X11 `fixed` font.
+   [Remote host requirements](docs/ssh.md#embedded-xsixel)
+2. **Have your SSH keys ready.** The app reads a private key file for your
+   account and looks up the server’s verified host key in your OpenSSH
+   `known_hosts` file. An unencrypted OpenSSH Ed25519 key is supported.
+   [SSH key and host setup](docs/ssh.md#ssh-keys-and-host-verification)
+3. **Open the app and connect.** Enter the host, user and SSH port. Check the
+   paths to your private key and `known_hosts`. Select **Start an Xsixel X11
+   session**. Leave **Window manager** blank for Window Maker, or enter the
+   executable name, such as `openbox`. Click **Connect**.
 
-Download the [Windows x64 installer](https://github.com/dyne/sixel-client/releases/latest/download/sixel-client-windows-x86_64-setup.exe).
-Run Setup, then open **sixel-client** from the Start Menu to connect to a host.
-Setup installs for the current user without requiring administrator access.
-Connect starts an Xsixel desktop on supported Linux hosts. Window Maker is the
-default, and the connection form accepts another installed window manager.
-See [SSH setup and remote dependencies](docs/ssh.md#embedded-xsixel).
-
-The command-line executable is under `bin` in the install directory.
-From PowerShell, using the default installation directory:
-
-```powershell
-$client = "$env:LOCALAPPDATA\Programs\sixel-client\bin\sixel-client.exe"
-& $client --replay C:\captures\session.bin
-& $client user@host --identity "$env:USERPROFILE\.ssh\id_ed25519" --known-hosts "$env:USERPROFILE\.ssh\known_hosts"
-```
-
-The release uses native MSVC and static vcpkg libraries. With Inno Setup 6
-installed, run `cmake --build build --config Release --target win-installer`
-from a configured Windows build to generate Setup in `build/installer`.
-See the [release workflow](.github/workflows/release.yml) for the configure
-and test commands.
-
-## Linux development
+From the command line, the same desktop session looks like this:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-./build/sixel-client
-./build/sixel-client --replay tests/fixtures/producers/still-caption/host.bin
+sixel-desktop alice@workstation --identity "$HOME/.ssh/id_ed25519" \
+  --known-hosts "$HOME/.ssh/known_hosts" --xsixel
 ```
 
-Use `-DCMAKE_C_COMPILER_LAUNCHER=ccache`
-when available. Python 3 is required for the fixture contract test.
-The desktop build requires SDL3 >= 3.2, SDL3_ttf >= 3.2 and libssh2 development packages;
-see the [Linux desktop recipe and evidence](docs/linux-desktop.md).
-Use `-DSIXEL_DESKTOP=OFF` for a headless build with no SDL, X11 or font dependency.
+Add `--port 2222` if your host uses a different SSH port, or
+`--window-manager openbox` to choose another window manager.
 
-CTest checks indices, palette ownership, dirty bounds, cursor movement,
-interleaved sessions, cancellation and allocation limits. It replays all
-synthetic profile cases and the recorded producer graphic checkpoints with
-whole, bytewise and irregular reads, comparing pixels and cursor reports with
-xterm. The fixture contract also rejects a deliberately shifted patch.
+## How the desktop reaches you
 
-For ASan/UBSan on the headless core and its test executables:
+Xsixel draws the remote X11 applications into the SSH terminal session and
+sends the image to your computer. An ordinary SIXEL terminal can display
+standard SIXEL updates. With sixel-desktop, Xsixel automatically negotiates
+SIXEL+ for lossless 24-bit colour, scroll updates, local pointer drawing and
+live desktop resizing. Frame acknowledgements let it adjust the update rate
+to the connection. [SIXEL+ protocol details](docs/vt-host.md#sixel)
 
-```sh
-cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug -DSIXEL_SANITIZERS=ON -DSIXEL_DESKTOP=OFF
-cmake --build build-sanitize
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  ctest --test-dir build-sanitize --output-on-failure
-```
+You can also turn off **Start an Xsixel X11 session** for a shell, run one
+remote command, or replay a recorded terminal session locally. [SSH guide](docs/ssh.md) · [Local replay and source builds](docs/linux-desktop.md)
 
-See [reference capture](docs/reference-capture.md) for profiles, producer
-transcripts, provenance, replay rules and actual platform coverage.
+## For developers
+
+[Build from source](docs/build.md) on Linux, macOS or Windows.
+The [decoder reference](docs/decoder-provenance.md) describes the standalone
+C library. The [VT host reference](docs/vt-host.md) covers text, graphics and
+input. For the test fixtures and live desktop checks, see [reference
+captures](docs/reference-capture.md) and [Linux integration tests](docs/linux-workflow.md).
+
+sixel-desktop is available under the [MIT license](LICENSE).

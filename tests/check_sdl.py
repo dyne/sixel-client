@@ -53,7 +53,7 @@ def terminal_windows(connection):
     result=[]
     for window in connection.screen().root.query_tree().children:
         try:
-            if window.get_wm_name()=='sixel-client':result.append(window)
+            if window.get_wm_name()=='sixel-desktop':result.append(window)
         except BadWindow:
             # A prior owned process can destroy its window between tree and
             # property requests. Continue discovery of the new live client.

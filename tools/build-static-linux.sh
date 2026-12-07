@@ -139,10 +139,10 @@ cmake -S "$source_root" -B "$work/client" "${cmake_sdk[@]}" \
     "-DBUILD_TESTING=$build_tests" "-DSIXEL_DESKTOP_TESTS=$desktop_tests"
 cmake --build "$work/client" --parallel "$jobs"
 
-stage="$work/sixel-client"
+stage="$work/sixel-desktop"
 cmake --install "$work/client" --prefix "$stage"
-cp -R -- "$sdk_prefix/share/X11/locale/." "$stage/share/sixel-client/x11-locale/"
-binary="$stage/bin/sixel-client"
+cp -R -- "$sdk_prefix/share/X11/locale/." "$stage/share/sixel-desktop/x11-locale/"
+binary="$stage/bin/sixel-desktop"
 readelf -h "$binary" > "$work/elf-header.txt"
 grep -F "$machine" "$work/elf-header.txt"
 if [[ $arch == armhf ]]; then
@@ -156,7 +156,7 @@ if grep -Eq 'INTERP|\(NEEDED\)' "$work/elf-program.txt" "$work/elf-dynamic.txt";
 fi
 if [[ $arch == x86_64 ]]; then
     ctest --test-dir "$work/client" --output-on-failure
-    test "$("$binary" --version)" = "sixel-client $version"
+    test "$("$binary" --version)" = "sixel-desktop $version"
 else
     case "$arch" in
         aarch64) emulator=qemu-aarch64 ;;
@@ -164,12 +164,12 @@ else
         riscv64) emulator=qemu-riscv64 ;;
     esac
     if command -v "$emulator" >/dev/null; then
-        test "$("$emulator" "$binary" --version)" = "sixel-client $version"
+        test "$("$emulator" "$binary" --version)" = "sixel-desktop $version"
     fi
 fi
 
-mkdir -p -- "$stage/share/sixel-client/notices"
-notices="$stage/share/sixel-client/notices"
+mkdir -p -- "$stage/share/sixel-desktop/notices"
+notices="$stage/share/sixel-desktop/notices"
 cp -- "$source_root/LICENSE" "$source_root/docs/decoder-provenance.md" "$notices/"
 cp -R -- "$work/notices/"* "$notices/"
 for component in SDL3 SDL3_ttf freetype harfbuzz; do
@@ -184,8 +184,9 @@ while read -r digest url name member destination; do
         tar -xOf "$archive" "$member" > "$notices/$destination"
     fi
 done < "$source_root/tools/static-notices.txt"
-cp -- "$source_root/README.md" "$source_root/docs/linux-delivery.md" "$stage/"
-tar -czf "$output/sixel-client-linux-$arch.tar.gz" -C "$work" sixel-client
+cp -- "$source_root/README.md" "$source_root/LICENSE" "$source_root/docs/linux-delivery.md" "$stage/"
+cp -R -- "$source_root/docs" "$stage/"
+tar -czf "$output/sixel-desktop-linux-$arch.tar.gz" -C "$work" sixel-desktop
 
 if [[ $arch == x86_64 && ${SIXEL_TEST_XSIXEL:-0} == 1 ]]; then
     xsixel_binaries=${SIXEL_XSIXEL_TEST_BINARIES:-}
@@ -208,10 +209,10 @@ if [[ $arch == x86_64 && ${SIXEL_TEST_XSIXEL:-0} == 1 ]]; then
         -DZSTD_MULTITHREAD_SUPPORT=OFF
     cmake --build "$work/xsixel-zstd-build" --target install --parallel "$jobs"
 
-    cmake -S "$source_root" -B "$work/xsixel-client" "${cmake_sdk[@]}" \
+    cmake -S "$source_root" -B "$work/xsixel-integration" "${cmake_sdk[@]}" \
         -DSIXEL_STATIC_LINUX=ON "-DSIXEL_BUILD_VERSION=$version" \
         -DBUILD_TESTING=ON -DSIXEL_DESKTOP_TESTS=ON -DSIXEL_SSH_TESTS=ON \
         "-DSIXEL_XSIXEL_BINARIES=$xsixel_binaries" "-Dzstd_DIR=$zstd_prefix/lib/cmake/zstd"
-    cmake --build "$work/xsixel-client" --target sixel-client --parallel "$jobs"
-    ctest --test-dir "$work/xsixel-client" --no-tests=error -R '^(ssh-connection-form|ssh-xsixel)$' --verbose
+    cmake --build "$work/xsixel-integration" --target sixel-desktop --parallel "$jobs"
+    ctest --test-dir "$work/xsixel-integration" --no-tests=error -R '^(ssh-connection-form|ssh-xsixel)$' --verbose
 fi

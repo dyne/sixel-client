@@ -96,8 +96,8 @@ producer cursor results, each in three read modes.
 
 `tests/replay_sixel.c` is a fixture-only envelope for positioning those decoder
 calls. It tracks the captured ASCII cursor/control subset and does not paint
-text or generate DA/mouse/geometry replies. The production VT host, text grid,
-terminal replies, input encoding and SDL3 frontend belong to later milestones.
+text or generate DA/mouse/geometry replies. The [VT host](vt-host.md) supplies the production text grid, terminal replies
+and input encoding. The SDL frontend draws the result.
 Diagnostic screenshots containing text are not used for graphic comparisons.
 
 The Linux Release and ASan/UBSan configurations run the same CTest suite. The

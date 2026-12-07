@@ -195,7 +195,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
     bool connected = false, eof = false, watching_resize = false;
 
     if (config.xsixel) {
-        char *directory = gui ? SDL_GetPrefPath("dyne", "sixel-client") : NULL;
+        char *directory = gui ? SDL_GetPrefPath("dyne", "sixel-desktop") : NULL;
         char *path = NULL;
         if (directory) SDL_asprintf(&path, "%sxsixel.log", directory);
         const char *log_path = gui ? path : options->xsixel_log;
@@ -233,7 +233,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
     SDL_Window *native = st_window_native(window);
     if (input) st_window_enable_replay(window);
     if (gui) {
-        SDL_SetWindowTitle(native, "sixel-client | Resolving host");
+        SDL_SetWindowTitle(native, "sixel-desktop | Resolving host");
         if (!st_window_present(window)) {
             result = session_error(message, "Window: %s", SDL_GetError());
             goto cleanup;
@@ -289,7 +289,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
                 result = session_error(message, "SSH: %s", st_ssh_error(dest.ssh));
                 break;
             }
-            SDL_SetWindowTitle(native, "sixel-client | Connecting");
+            SDL_SetWindowTitle(native, "sixel-desktop | Connecting");
         }
         if (dest.ssh) {
             advance_ssh(&live);
@@ -320,7 +320,7 @@ static int run_terminal(const launch_options *options, const char *font, char *m
             } else if (gui && !connected && st_ssh_ready(dest.ssh)) {
                 connected = true;
                 char title[384];
-                snprintf(title, sizeof(title), "sixel-client | %s%s@%s",
+                snprintf(title, sizeof(title), "sixel-desktop | %s%s@%s",
                          config.xsixel ? "Xsixel | " : "", config.user, config.host);
                 SDL_SetWindowTitle(native, title);
             }
@@ -388,7 +388,7 @@ static int connect_gui(const char *font)
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--version")) {
-        puts("sixel-client " SIXEL_VERSION);
+        puts("sixel-desktop " SIXEL_VERSION);
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--xsixel-architectures")) {
@@ -402,12 +402,12 @@ int main(int argc, char **argv)
 #ifdef __APPLE__
     const char *font_relative = "fonts/DejaVuSansMono.ttf";
 #else
-    const char *font_relative = "../share/sixel-client/fonts/DejaVuSansMono.ttf";
+    const char *font_relative = "../share/sixel-desktop/fonts/DejaVuSansMono.ttf";
 #endif
     if (!base || snprintf(installed_font, sizeof(installed_font), "%s%s", base, font_relative) >= (int)sizeof(installed_font)) return 1;
 #ifdef SIXEL_BUNDLED_X11_LOCALE
     char locale[4096];
-    int locale_length = snprintf(locale, sizeof(locale), "%s../share/sixel-client/x11-locale", base);
+    int locale_length = snprintf(locale, sizeof(locale), "%s../share/sixel-desktop/x11-locale", base);
     if (locale_length > 0 && (size_t)locale_length < sizeof(locale) && access(locale, R_OK) == 0)
         SDL_setenv_unsafe("XLOCALEDIR", locale, 0);
 #endif
@@ -447,7 +447,7 @@ int main(int argc, char **argv)
             if (sscanf(argv[++i], "%dx%d", &options.width, &options.height) != 2) return 2;
         } else if (argv[i][0] != '-' && !remote) remote = argv[i];
         else {
-            fputs("Usage: sixel-client [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--no-compress] [--command STRING | --xsixel]]\n"
+            fputs("Usage: sixel-desktop [--replay FILE [--replies FILE] | user@host --identity FILE --known-hosts FILE [--port N] [--no-compress] [--command STRING | --xsixel]]\n"
                   "Common: [--size 800x600] [--font FILE]\n"
                   "Xsixel: [--window-manager NAME] [--xsixel-log FILE]\n"
                   "Manual Xsixel: --sixel-plus with --command STRING\n", stderr);

@@ -7,10 +7,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$client = Join-Path $Package 'bin/sixel-client.exe'
-$font = Join-Path $Package 'share/sixel-client/fonts/DejaVuSansMono.ttf'
+$client = Join-Path $Package 'bin/sixel-desktop.exe'
+$font = Join-Path $Package 'share/sixel-desktop/fonts/DejaVuSansMono.ttf'
 if (-not (Test-Path -LiteralPath $font -PathType Leaf)) { throw 'Packaged font is missing' }
-if ((& $client --version) -cne "sixel-client $Version") { throw 'Wrong version in installed Windows client' }
+if ((& $client --version) -cne "sixel-desktop $Version") { throw 'Wrong version in installed Windows client' }
 if ($XsixelArchitectures.Count) {
     $embedded = @(& $client --xsixel-architectures)
     if (($embedded -join ',') -cne ($XsixelArchitectures -join ',')) {

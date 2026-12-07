@@ -76,7 +76,7 @@ def server_config(root, port, remote_home, privileged):
         + f'elif [ -f {shlex.quote(str(root / "capture-upload"))} ]; then\n'
         + '  case "$SSH_ORIGINAL_COMMAND" in\n'
         + '    scp\\ -t*) /bin/sh -c "$SSH_ORIGINAL_COMMAND" &&\n'
-        + '        cp "$HOME"/.local/lib/sixel-client/.upload.*/Xsixel '
+        + '        cp "$HOME"/.local/lib/sixel-desktop/.upload.*/Xsixel '
         + shlex.quote(str(root / 'uploaded'))
         + '\n        exit $?;;\n'
         + '  esac\nfi\nexec /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n'
@@ -113,7 +113,7 @@ def main(workload=None):
             port = listener.getsockname()[1]
         remote_home = root / "remote user's home"
         remote_home.mkdir()
-        install_dir = remote_home / '.local/lib/sixel-client'
+        install_dir = remote_home / '.local/lib/sixel-desktop'
         installed = install_dir / 'Xsixel'
         expected = payload.read_bytes()
         privileged = os.getenv('SIXEL_TEST_SSHD_SUDO') == '1'
@@ -173,7 +173,7 @@ def main(workload=None):
             def uploaded_directory():
                 if commands.exists():
                     # The SSH server logged the SCP destination. Do not select unrelated /tmp files.
-                    match = re.search(r'(?m)^command: scp .*?(/tmp/sixel-client\.[A-Za-z0-9]{10})/upload/Xsixel',
+                    match = re.search(r'(?m)^command: scp .*?(/tmp/sixel-desktop\.[A-Za-z0-9]{10})/upload/Xsixel',
                                       commands.read_text())
                     if match:
                         return Path(match[1])
@@ -450,7 +450,7 @@ def main(workload=None):
                     if match >= 0 and match % 3 == 0 and before[start + match:start + match + len(green)] != green:
                         return pixels
 
-            proof = wait(confirmation_pixels, app, 'Xsixel-ready pixels rendered by sixel-client')
+            proof = wait(confirmation_pixels, app, 'Xsixel-ready pixels rendered by sixel-desktop')
             png(evidence / 'xsixel-confirmation.png', width, height, proof)
             patches = re.findall(rb'\x1bP=1;(\d+);(\d+);(\d+);(\d+);\d+r', record.read_bytes()[patch_start:])
             assert any(int(w) < canvas.width or int(h) < canvas.height for _, _, w, h in patches), 'Expected RGB damage'
@@ -525,14 +525,14 @@ def main(workload=None):
             fill(local, 'wmaker-test')
             press(local, 'Return')
             local.sync()
-            gui_terminal = wait(lambda: named_window(local, f'sixel-client | Xsixel | {getpass.getuser()}@127.0.0.1'),
+            gui_terminal = wait(lambda: named_window(local, f'sixel-desktop | Xsixel | {getpass.getuser()}@127.0.0.1'),
                                 gui, 'GUI Xsixel session')
             gui_directory = wait(uploaded_directory, gui, 'GUI SCP command')
             assert gui_directory != directory
             gui_display = gui_directory / 'display'
             wait(lambda: gui_display.read_text().strip() if gui_display.is_file() else '',
                  gui, 'GUI Xsixel display')
-            gui_log = root / 'client-data/dyne/sixel-client/xsixel.log'
+            gui_log = root / 'client-data/dyne/sixel-desktop/xsixel.log'
             wait(lambda: gui_log.is_file() and b'custom window manager fixture' in gui_log.read_bytes(),
                  gui, 'selected GUI window manager log')
             gui_staging = (gui_directory / 'upload').resolve()

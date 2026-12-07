@@ -43,8 +43,8 @@ try {
         }
     }
     $Stage = (Resolve-Path -LiteralPath $Stage).Path
-    foreach ($required in 'bin/sixel-client.exe', 'bin/sixel-client-gui.exe',
-                          'share/sixel-client/fonts/DejaVuSansMono.ttf', 'LICENSE') {
+    foreach ($required in 'bin/sixel-desktop.exe', 'bin/sixel-desktop-gui.exe',
+                          'share/sixel-desktop/fonts/DejaVuSansMono.ttf', 'LICENSE') {
         if (-not (Test-Path -LiteralPath (Join-Path $Stage $required) -PathType Leaf)) {
             throw "Required installer input is missing: $required"
         }
@@ -54,7 +54,7 @@ try {
         --product (Join-Path $PSScriptRoot product.json) --version $Version --output $include.FullName
     & $Compiler "/O$output" "/DProductInclude=$($include.FullName)" "/DMyAppVersion=$Version" `
         "/DStageDir=$Stage" (Join-Path $PSScriptRoot installer.iss)
-    $asset = Join-Path $output sixel-client-windows-x86_64-setup.exe
+    $asset = Join-Path $output sixel-desktop-windows-x86_64-setup.exe
     if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "ISCC did not produce $asset" }
 } finally {
     Remove-Item -LiteralPath $include.FullName -ErrorAction SilentlyContinue

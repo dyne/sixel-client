@@ -23,9 +23,9 @@ done
 command -v "$manager" >/dev/null || { printf 'missing-manager\n'; exit 1; }
 
 umask 077
-install_dir="${HOME:?}/.local/lib/sixel-client"
+install_dir="${HOME:?}/.local/lib/sixel-desktop"
 mkdir -p -- "$install_dir"
-dir=$(mktemp -d /tmp/sixel-client.XXXXXXXXXX)
+dir=$(mktemp -d /tmp/sixel-desktop.XXXXXXXXXX)
 upload=
 logger=
 cleanup() {

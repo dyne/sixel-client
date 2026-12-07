@@ -1,5 +1,9 @@
 # Streaming VT host
 
+This is the terminal engine inside sixel-desktop. It turns bytes from SSH or
+a recording into text and graphics, and sends keyboard and mouse input back
+to the remote application.
+
 `sixel-vt` is a C11 library with no window, font, X11, Xt, SDL or network
 dependency. `src/vt/vt.h` defines its API. Each instance owns a normal and
 alternate text grid and decoder. Feed host output only, in arbitrary chunks.

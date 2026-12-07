@@ -11,7 +11,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR arguments, int 
     (void)show;
     wchar_t app[32768];
     const DWORD capacity = (DWORD)(sizeof(app) / sizeof(*app));
-    const wchar_t filename[] = L"sixel-client.exe";
+    const wchar_t filename[] = L"sixel-desktop.exe";
     DWORD length = GetModuleFileNameW(NULL, app, capacity);
     if (length && length < capacity) {
         wchar_t *basename = wcsrchr(app, L'\\');
@@ -34,7 +34,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR arguments, int 
             }
         }
     }
-    MessageBoxW(NULL, L"Could not start sixel-client. Reinstall it from the download page.",
-                L"sixel-client", MB_OK | MB_ICONERROR);
+    MessageBoxW(NULL, L"Could not start sixel-desktop. Reinstall it from the download page.",
+                L"sixel-desktop", MB_OK | MB_ICONERROR);
     return 1;
 }
