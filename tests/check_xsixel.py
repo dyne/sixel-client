@@ -262,9 +262,11 @@ def main(workload=None):
             initial = wait(lambda: re.search(announcement, record.read_bytes()), app, 'Xsixel resize support')
             pixel_width, pixel_height, columns, rows = map(int, initial.groups())
             assert (pixel_width, pixel_height) == (canvas.width, canvas.height)
-            dpi_reply = re.search(rb'\x1b\[=1;(\d+)u', replies.read_bytes())
-            assert dpi_reply, 'Missing client DPI reply'
-            dpi = int(dpi_reply[1])
+            offer = re.search(rb'\x1b\[=1;(\d+);(\d+)s', replies.read_bytes())
+            selection = re.search(rb'\x1b\[=1;(\d+)s', record.read_bytes())
+            assert offer and selection, 'Missing SIXEL+ negotiation'
+            features, dpi = map(int, offer.groups())
+            assert features in (29, 31) and int(selection[1]) == features
             assert abs(remote.screen().width_in_mms - pixel_width * 25.4 / dpi) <= 1
             cell_width, cell_height = pixel_width // columns, pixel_height // rows
 
@@ -493,6 +495,22 @@ def main(workload=None):
             wait(lambda: native_rgb(playback, geometry.width, geometry.height, local)[start:start + len(samples)] == samples,
                  app, 'recorded RGB samples survive local playback')
             close(local, playback)
+            assert app.wait(timeout=5) == 0
+
+            manual_record = evidence / 'manual-host.bin'
+            manual = command[:command.index('--xsixel')] + [
+                '--sixel-plus', '--record-host', manual_record, '--command',
+                f'exec {shlex.quote(str(installed))} -ac -nolisten tcp -displayfd 3 '
+                '-sixel-plus -no-scroll-copy 3>/dev/null',
+            ]
+            with (evidence / 'manual.log').open('wb') as log:
+                app = subprocess.Popen(manual, env=env, stdout=log, stderr=log)
+            manual_window = wait(lambda: next(iter(terminal_windows(local)), None), app, 'manual Xsixel window')
+            wait(lambda: manual_record.is_file() and b'\x1b[=1;29s' in manual_record.read_bytes(),
+                 app, 'manual SIXEL+ selection without scroll copies')
+            wait(lambda: re.search(rb'\x1bP=1;(?:\d+;){4}\d+r', manual_record.read_bytes()),
+                 app, 'manual lossless RGB frame')
+            close(local, manual_window)
             assert app.wait(timeout=5) == 0
 
             with (evidence / 'gui.log').open('wb') as log:

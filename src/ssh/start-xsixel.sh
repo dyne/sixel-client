@@ -34,14 +34,19 @@ xsixel="$dir/upload/session-Xsixel"
 set -- -auth "$XAUTHORITY" -nolisten tcp -displayfd 4
 help=$("$xsixel" -help 2>&1) || :
 case $help in
-    *'-autoresize '*) set -- "$@" -autoresize ;;
-    *'-localcursor '*) set -- "$@" -localcursor ;;
-esac
-case $help in
-    *'-rgb24 '*) set -- "$@" -rgb24 ;;
-esac
-case $help in
-    *'-frame-acks '*) set -- "$@" -frame-acks ;;
+    *'-sixel-plus '*) ;; # The server negotiates SIXEL+ itself.
+    *)
+        case $help in
+            *'-autoresize '*) set -- "$@" -autoresize ;;
+            *'-localcursor '*) set -- "$@" -localcursor ;;
+        esac
+        case $help in
+            *'-rgb24 '*) set -- "$@" -rgb24 ;;
+        esac
+        case $help in
+            *'-frame-acks '*) set -- "$@" -frame-acks ;;
+        esac
+        ;;
 esac
 exec 3<&0
 "$xsixel" "$@" <&3 3<&- 4>"$dir/display" &

@@ -7,8 +7,9 @@ terminal input encoding. The SDL3 desktop client replays local VT files with
 text, graphics and input. Launch it without arguments to open the SSH
 connection form. It can start an interactive shell or run a command using a
 private key and an enrolled host key. Builds with an embedded Xsixel can also
-open a remote X11 session. Matched clients and servers negotiate lossless
-24-bit RGB and use the window's drawable pixels for HiDPI rendering. See [SSH setup](docs/ssh.md).
+open a remote X11 session. Xsixel uses standard SIXEL with ordinary terminals
+and negotiates SIXEL+ with peers that advertise extended desktop features,
+including lossless 24-bit RGB and HiDPI rendering. See [SSH setup](docs/ssh.md).
 The [Linux desktop workflow](docs/linux-workflow.md) and
 [Linux bundle recipe](docs/linux-delivery.md) cover si and Xsixel/Window Maker.
 

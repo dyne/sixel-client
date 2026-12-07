@@ -3,6 +3,7 @@
 #include "xsixel.h"
 #include "pacing.h"
 #include "rgb24.h"
+#include "sixel-plus.h"
 #include "scroll-copy.h"
 #include "cursorstr.h"
 #include "pixmapstr.h"
@@ -22,8 +23,10 @@ static sixel_dither_t *palette;
 static enum { COLOR_FIXED, COLOR_ADAPTIVE, COLOR_HIGH } colorMode = COLOR_FIXED;
 
 static Bool damageUpdates = TRUE;
-Bool xsixelProbeRGB, xsixelRGB;
+Bool xsixelRGB;
 Bool xsixelScroll;
+static enum { SIXEL_AUTO, SIXEL_ONLY, SIXEL_PLUS_REQUIRED } protocolMode;
+static unsigned requestedFeatures, disabledFeatures;
 static unsigned char *reference;
 static unsigned referenceId, acknowledgedReference;
 static Bool localCursor;
@@ -59,20 +62,42 @@ watchOutput(ScreenPtr screen)
 int
 ddxProcessArgument(int argc, char *argv[], int i)
 {
-    if (!strcmp(argv[i], "-rgb24")) {
-        xsixelProbeRGB = TRUE;
+    if (!strcmp(argv[i], "-sixel") || !strcmp(argv[i], "-no-sixel-plus")) {
+        protocolMode = SIXEL_ONLY;
         return 1;
     }
-    if (!strcmp(argv[i], "-frame-acks")) {
-        frameAcks = TRUE;
+    if (!strcmp(argv[i], "-sixel-plus")) {
+        protocolMode = SIXEL_PLUS_REQUIRED;
         return 1;
     }
-    if (!strcmp(argv[i], "-autoresize")) {
-        autoResize = localCursor = TRUE;
+    if (!strcmp(argv[i], "-sixel-auto")) {
+        protocolMode = SIXEL_AUTO;
         return 1;
     }
-    if (!strcmp(argv[i], "-localcursor")) {
-        localCursor = TRUE;
+    static const struct { const char *name; unsigned bit; } features[] = {
+        { "rgb24", SIXEL_PLUS_RGB },
+        { "scroll-copy", SIXEL_PLUS_SCROLL },
+        { "frame-acks", SIXEL_PLUS_ACKS },
+        { "localcursor", SIXEL_PLUS_CURSOR },
+        { "autoresize", SIXEL_PLUS_RESIZE },
+    };
+    if (argv[i][0] != '-')
+        return 0;
+    const char *option = argv[i] + 1;
+    Bool disable = !strncmp(option, "no-", 3);
+    if (disable)
+        option += 3;
+    for (size_t j = 0; j < sizeof(features) / sizeof(*features); ++j) {
+        if (strcmp(option, features[j].name))
+            continue;
+        unsigned bit = features[j].bit;
+        if (disable) {
+            requestedFeatures &= ~bit;
+            disabledFeatures |= bit;
+        } else {
+            requestedFeatures |= bit;
+            disabledFeatures &= ~bit;
+        }
         return 1;
     }
     if (!strcmp(argv[i], "-damage")) {
@@ -104,12 +129,56 @@ void
 ddxUseMsg(void)
 {
     ErrorF("Xsixel uses the foreground SIXEL terminal for its screen, keyboard and pointer.\n");
+    ErrorF("-sixel-auto | -sixel | -sixel-plus   auto-negotiate (default), plain SIXEL, or require SIXEL+\n");
+    ErrorF("-no-sixel-plus   alias for -sixel\n");
     ErrorF("-damage | -nodamage   automatic cell-aligned patches (default) or full frames\n");
     ErrorF("-colors fixed|adaptive|high   fixed xterm palette (default), per-frame palette or 15-bit SIXEL\n");
-    ErrorF("-localcursor   send cursor shapes for local display without painting them in SIXEL\n");
-    ErrorF("-autoresize    follow PTY size changes in a managed sixel-client session\n");
-    ErrorF("-frame-acks    adapt update pacing using acknowledgements from sixel-client\n");
-    ErrorF("-rgb24    negotiate lossless RGB rectangles with sixel-client\n");
+    ErrorF("-rgb24 | -no-rgb24   lossless RGB rectangles and client DPI\n");
+    ErrorF("-scroll-copy | -no-scroll-copy   reuse pixels from acknowledged RGB frames\n");
+    ErrorF("-frame-acks | -no-frame-acks   adapt pacing using decoded-frame acknowledgements\n");
+    ErrorF("-localcursor | -no-localcursor   send cursor shapes for local display\n");
+    ErrorF("-autoresize | -no-autoresize   follow PTY size changes\n");
+}
+
+Bool
+xsixelWantsSixelPlus(void)
+{
+    return protocolMode != SIXEL_ONLY;
+}
+
+Bool
+xsixelWantsLegacyRGB(void)
+{
+    return protocolMode == SIXEL_AUTO && (requestedFeatures & SIXEL_PLUS_RGB);
+}
+
+unsigned
+xsixelSelectFeatures(Bool announced, unsigned offered, Bool rgbFits)
+{
+    if (!announced && protocolMode == SIXEL_PLUS_REQUIRED)
+        FatalError("Terminal did not announce SIXEL+ version 1 support\n");
+
+    unsigned features = 0;
+    if (announced && xsixelWantsSixelPlus()) {
+        features = offered & SIXEL_PLUS_ALL;
+    } else if (xsixelWantsLegacyRGB() && (offered & SIXEL_PLUS_RGB)) {
+        unsigned legacy = requestedFeatures | SIXEL_PLUS_SCROLL;
+        if (legacy & SIXEL_PLUS_RESIZE)
+            legacy |= SIXEL_PLUS_CURSOR;
+        features = offered & legacy;
+    }
+    features &= ~disabledFeatures;
+    if (!rgbFits)
+        features &= ~SIXEL_PLUS_RGB;
+    if (!(features & SIXEL_PLUS_RGB) || !(features & SIXEL_PLUS_ACKS))
+        features &= ~SIXEL_PLUS_SCROLL;
+
+    xsixelRGB = (features & SIXEL_PLUS_RGB) != 0;
+    xsixelScroll = (features & SIXEL_PLUS_SCROLL) != 0;
+    frameAcks = (features & SIXEL_PLUS_ACKS) != 0;
+    localCursor = (features & SIXEL_PLUS_CURSOR) != 0;
+    autoResize = (features & SIXEL_PLUS_RESIZE) != 0;
+    return features;
 }
 
 Bool
@@ -183,7 +252,7 @@ setOutputGeometry(int w, int h, int cols, int rows, int cw, int ch)
     textWidth = cols * cellWidth;
     textHeight = rows * cellHeight;
     firstFrame = TRUE;
-    sizePending = autoResize;
+    sizePending = autoResize || xsixelRGB;
     referenceId = acknowledgedReference = 0;
     if (xsixelScroll) {
         unsigned char *pixels = realloc(reference, (size_t)w * h * 3);

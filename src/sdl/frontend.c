@@ -226,6 +226,7 @@ st_window *st_window_create(int width,int height,const char *font,st_vt_output o
         const char *scroll = getenv("SIXEL_SCROLL_COPY");
         if (!scroll || strcmp(scroll, "0"))
             st_vt_enable_xsixel_scroll(w->vt);
+        st_vt_enable_sixel_plus(w->vt);
     }
     if(!SDL_StartTextInput(w->window))goto fail;
     return w;

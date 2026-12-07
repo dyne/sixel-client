@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include <dix-config.h>
 #include "xsixel.h"
+#include "sixel-plus.h"
 #include "globals.h"
 #include "dix/input_priv.h"
 #include "dix/inpututils_priv.h"
@@ -13,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static SCREEN *terminal;
@@ -120,12 +122,15 @@ probeTerminal(struct winsize *ws)
 {
     Bool haveSize = ws->ws_xpixel && ws->ws_ypixel;
     Bool haveDA = FALSE, haveMouse = FALSE, sixel = FALSE;
+    Bool announced = FALSE;
+    unsigned features = 0, dpi = 0, legacyDpi = 0;
+    Bool legacyScroll = FALSE;
     char reply[256];
 
     cellWidth = cellHeight = 0;
-    xsixelRGB = FALSE;
-    xsixelScroll = FALSE;
-    if (xsixelProbeRGB)
+    if (xsixelWantsSixelPlus())
+        fputs(SIXEL_PLUS_QUERY, stdout);
+    if (xsixelWantsLegacyRGB())
         fputs("\033[=1u", stdout);
     Bool wantCell = xsixelWantsCellSize() &&
         (!haveSize || ws->ws_xpixel % cols || ws->ws_ypixel % rows);
@@ -141,16 +146,21 @@ probeTerminal(struct winsize *ws)
     while (!(haveDA && haveMouse && haveSize && !wantCell) && readReply(reply, sizeof(reply), start)) {
         unsigned int h, w;
         int consumed = 0;
+        char mask[6], resolution[6];
 
-        if (xsixelProbeRGB && sscanf(reply, "=1;%5uu%n", &h, &consumed) == 1 &&
-            consumed == strlen(reply) && h >= 48 && h <= 768 &&
-            ws->ws_xpixel <= XSIXEL_MAX_WIDTH && ws->ws_ypixel <= XSIXEL_MAX_HEIGHT) {
-            xsixelRGB = TRUE;
-            if (!monitorResolution)
-                monitorResolution = h;
+        if (xsixelWantsSixelPlus() &&
+            sscanf(reply, "=1;%5[0-9];%5[0-9]s%n", mask, resolution, &consumed) == 2 &&
+            consumed == strlen(reply) && atoi(resolution) >= 48 && atoi(resolution) <= 768) {
+            announced = TRUE;
+            features = atoi(mask);
+            dpi = atoi(resolution);
         }
-        else if (xsixelProbeRGB && strcmp(reply, "=1;1w") == 0) {
-            xsixelScroll = TRUE;
+        else if (xsixelWantsLegacyRGB() && sscanf(reply, "=1;%5uu%n", &h, &consumed) == 1 &&
+                 consumed == strlen(reply) && h >= 48 && h <= 768) {
+            legacyDpi = h;
+        }
+        else if (xsixelWantsLegacyRGB() && strcmp(reply, "=1;1w") == 0) {
+            legacyScroll = TRUE;
         }
         else if (deviceAttributes(reply, &sixel)) {
             haveDA = TRUE;
@@ -192,6 +202,20 @@ probeTerminal(struct winsize *ws)
         cellWidth = ws->ws_xpixel / cols;
         cellHeight = ws->ws_ypixel / rows;
     }
+    if (!announced && legacyDpi) {
+        features = SIXEL_PLUS_ALL;
+        if (!legacyScroll)
+            features &= ~SIXEL_PLUS_SCROLL;
+        dpi = legacyDpi;
+    }
+    int w = ws->ws_xpixel ? ws->ws_xpixel : cols * 8;
+    int h = ws->ws_ypixel ? ws->ws_ypixel : rows * 16;
+    unsigned selected = xsixelSelectFeatures(announced, features,
+                                            w <= XSIXEL_MAX_WIDTH && h <= XSIXEL_MAX_HEIGHT);
+    if (xsixelRGB && !monitorResolution)
+        monitorResolution = dpi;
+    if (announced)
+        fprintf(stdout, "\033[=1;%us", selected);
     if (!pixelMouse)
         fputs("\033[?1016l", stdout);
 }
@@ -209,6 +233,10 @@ xsixelOpen(int *screenWidth, int *screenHeight)
     terminal = newterm(NULL, stdout, stdin);
     if (!terminal)
         FatalError("Could not initialize terminal (check TERM)\n");
+    cbreak();
+    noecho();
+    fputs("\033[?80s", stdout);
+    probeTerminal(&ws);
     if (xsixelUsesAutoResize()) {
         /* ncurses' implicit resize can write escape sequences between SIXEL chunks. */
         struct sigaction ignore = {.sa_handler = SIG_IGN};
@@ -217,15 +245,8 @@ xsixelOpen(int *screenWidth, int *screenHeight)
             FatalError("Could not manage terminal resize notifications\n");
         winchOverridden = TRUE;
     }
-    cbreak();
-    noecho();
-    fputs("\033[?80s", stdout);
-    probeTerminal(&ws);
     width = ws.ws_xpixel ? ws.ws_xpixel : ws.ws_col * 8;
     height = ws.ws_ypixel ? ws.ws_ypixel : ws.ws_row * 16;
-    if (width > XSIXEL_MAX_WIDTH || height > XSIXEL_MAX_HEIGHT)
-        xsixelRGB = FALSE;
-    xsixelScroll = xsixelScroll && xsixelRGB && xsixelUsesFrameAcks() && xsixelUsesAutoResize();
     if (width < 1 || height < 1 || width > 16384 || height > 16384 ||
         (size_t)width * height > 64 * 1024 * 1024)
         FatalError("Unsupported SIXEL terminal dimensions %d x %d\n", width, height);
@@ -237,8 +258,7 @@ xsixelOpen(int *screenWidth, int *screenHeight)
     nodelay(stdscr, TRUE);
     curs_set(0);
     mouseinterval(0);
-    if (!(mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL) & BUTTON1_PRESSED))
-        FatalError("Xsixel requires terminal mouse reporting (check TERM)\n");
+    mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL);
     /* Decode both SGR modes here. Ncurses can discard cell-mode releases. */
     if (define_key("\033[<", KEY_SGR_MOUSE) == ERR)
         FatalError("Could not register SGR mouse input\n");

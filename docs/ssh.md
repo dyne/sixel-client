@@ -139,11 +139,11 @@ forming a narrow border. Larger windows scale to fit. Connections using
 ordinary SIXEL retain the 2048 × 1024 pixel canvas limit.
 With a server that lacks live resize, the client scales the initial canvas.
 
-The managed launcher enables `-rgb24` when the server supports it. Xsixel
-asks the client for RGB version 1 support and falls back to SIXEL without
-a reply. After negotiation, updates carry zlib-compressed, lossless RGB888
-rectangles. The first update at each size covers the entire canvas. Later
-updates use the exact pixel bounds of the changed region.
+Xsixel defaults to `-sixel-auto`. It probes for SIXEL+ version 1 and selects
+the features the client advertises. Ordinary terminals that advertise SIXEL
+in their primary device attributes receive standard SIXEL frames and can use
+cell-aligned partial redraws. The managed launcher uses automatic negotiation
+on current servers and keeps the legacy switches for older servers.
 
 Capable managed peers negotiate lossless vertical scroll copies by default.
 Xsixel can reuse exact pixels from the latest acknowledged frame and send the
@@ -159,12 +159,41 @@ after decoding it. If two updates are still in flight, Xsixel waits for
 feedback and slows toward 15 updates per second. It can go lower when delivery
 is slower and gradually speeds up when acknowledgements keep up again.
 
-Managed desktop sessions enable Xsixel's `-localcursor` option.
-The client moves the pointer locally and forwards motion, clicks and scrolling
+When SIXEL+ selects a local cursor, the client moves the pointer locally and
+forwards motion, clicks and scrolling
 to X11. Xsixel sends cursor shapes and hotspots separately when they change.
 Hover effects and dragging redraw the affected desktop content as usual. The
-client restores its usual pointer outside the desktop area. Standalone Xsixel
-draws its own pointer unless started with `-localcursor`.
+client restores its usual pointer outside the desktop area. Xsixel draws the
+pointer into the image when the peer leaves the feature disabled.
+
+When SIXEL+ selects RGB24, updates carry zlib-compressed, lossless RGB888
+rectangles. The first update at each size covers the entire canvas. Later
+updates use the exact pixel bounds of the changed region and can include a
+scroll copy.
+
+### Manual Xsixel protocol selection
+
+- `-sixel` (also `-no-sixel-plus`) forces plain SIXEL. `-sixel-plus` requires a
+  version 1 announcement and exits with an error if the terminal sends none.
+  `-sixel-auto` restores automatic selection.
+- Use `-no-rgb24`, `-no-scroll-copy`, `-no-frame-acks`, `-no-localcursor` or
+  `-no-autoresize` to disable features individually. The corresponding switches
+  without `no-` re-enable features the peer offers. Scroll copies require RGB24
+  and frame acknowledgments. `-sixel` takes precedence over feature switches.
+- In automatic mode, `-rgb24` also permits the legacy RGB24 handshake so an
+  older client and launcher can still use their supported extensions.
+
+The managed `sixel-client --xsixel` session advertises SIXEL+ automatically.
+For a server you installed yourself, pass `--sixel-plus` to the client and run
+Xsixel as the foreground remote command. This example starts a display with a
+preconfigured Xauthority file and keeps RGB updates while disabling scroll copies.
+
+```sh
+sixel-client user@host --identity key --known-hosts known_hosts --sixel-plus \
+  --command 'exec Xsixel :90 -nolisten tcp -auth "$HOME/.Xauthority" -sixel-plus -no-scroll-copy'
+```
+
+See the [SIXEL+ wire protocol](vt-host.md#sixel).
 
 Xsixel and the window manager send stderr through a separate SSH channel. CLI
 sessions write it to local stderr by default, or append it to the path

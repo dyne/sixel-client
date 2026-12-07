@@ -52,6 +52,8 @@ void st_vt_enable_xsixel_frame_acks(st_vt *terminal);
 void st_vt_enable_xsixel_scroll(st_vt *terminal);
 /* Opt in to Xsixel's RGB24 capability query and report the desired X11 DPI. */
 void st_vt_enable_rgb24(st_vt *terminal, int dpi);
+/* Advertise enabled desktop features in response to a SIXEL+ version 1 query. */
+void st_vt_enable_sixel_plus(st_vt *terminal);
 /* Borrow the committed packed RGB framebuffer until the next VT mutation. */
 const uint8_t *st_vt_rgb24_pixels(const st_vt *terminal);
 /* Local playback follows size announcements captured in the managed stream. */

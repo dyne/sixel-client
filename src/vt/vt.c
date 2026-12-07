@@ -4,6 +4,7 @@
  */
 #include "vt.h"
 #include "xsixel/rgb24.h"
+#include "xsixel/sixel-plus.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,6 +60,7 @@ struct st_vt {
     pointer_message *pointer;
     int frame_acks, frame_decoded;
     int rgb_dpi, rgb_negotiated, replay;
+    int plus_enabled, plus_offered, plus_features;
     rgb_scroll scroll;
     unsigned char *compressed;
     size_t compressed_used;
@@ -183,6 +185,7 @@ st_vt *st_vt_create(const st_sixel_config *config, st_vt_output out, void *user)
     st_vt *t = calloc(1, sizeof(*t));
     if (!t) return NULL;
     t->config = *config; t->output = out; t->user = user;
+    t->plus_offered = t->plus_features = -1;
     t->active = &t->screens[0]; t->autowrap = t->cursor_visible = t->private_colors = 1;
     t->bottom = config->rows - 1; t->last_mouse_x = t->last_mouse_y = -1;
     for (int i = 0; i < 2; ++i) {
@@ -476,6 +479,37 @@ static void scroll_finish(st_vt *t, int id)
     clear_scroll_frame(s);
 }
 
+static void sixel_plus(st_vt *t)
+{
+    if (t->plus_features >= 0)
+        return;
+    if (!t->count && t->plus_enabled && !t->replay) {
+        int offered = 0;
+        if (t->rgb_dpi) offered |= SIXEL_PLUS_RGB;
+        if (t->frame_acks) offered |= SIXEL_PLUS_ACKS;
+        if (t->scroll.offered && t->rgb_dpi && t->frame_acks) offered |= SIXEL_PLUS_SCROLL;
+        if (t->pointer) offered |= SIXEL_PLUS_CURSOR;
+        if (t->resize_state == ST_VT_RESIZE_PROBE) offered |= SIXEL_PLUS_RESIZE;
+        t->plus_offered = offered;
+        reply(t, "\033[=1;%d;%ds", offered, t->rgb_dpi ? t->rgb_dpi : 96);
+    } else if (t->count == 1) {
+        int selected = t->params[1];
+        int offered = t->replay ? SIXEL_PLUS_ALL : t->plus_offered;
+        if (offered < 0 || (selected & ~offered))
+            return;
+        if ((selected & SIXEL_PLUS_SCROLL) &&
+            (!(selected & SIXEL_PLUS_RGB) || !(selected & SIXEL_PLUS_ACKS)))
+            return;
+        t->plus_features = selected;
+        t->rgb_negotiated = (selected & SIXEL_PLUS_RGB) != 0;
+        t->frame_acks = t->frame_acks && (selected & SIXEL_PLUS_ACKS);
+        t->scroll.offered = (selected & SIXEL_PLUS_SCROLL) != 0;
+        t->scroll.enabled = 0;
+        if (!(selected & SIXEL_PLUS_RESIZE))
+            t->resize_state = ST_VT_RESIZE_OFF;
+    }
+}
+
 static void csi(st_vt *t, int final)
 {
     cursor *p = &t->active->pen;
@@ -485,7 +519,9 @@ static void csi(st_vt *t, int final)
         return;
     }
     if (t->invalid) return;
-    if (t->prefix == '=' && !t->intermediate && final == 'u' && !t->count && n == 1) {
+    if (t->prefix == '=' && !t->intermediate && final == 's' && n == 1) {
+        sixel_plus(t);
+    } else if (t->prefix == '=' && !t->intermediate && final == 'u' && !t->count && n == 1 && t->plus_features < 0) {
         if (t->rgb_dpi) {
             t->rgb_negotiated = 1;
             if (t->scroll.offered && t->frame_acks)
@@ -493,7 +529,7 @@ static void csi(st_vt *t, int final)
             reply(t, "\033[=1;%du", t->rgb_dpi, 0);
         }
     } else if (t->prefix == '=' && !t->intermediate && final == 'w' && !t->count && n == 1) {
-        if (t->rgb_negotiated && (t->scroll.offered || t->replay))
+        if (t->rgb_negotiated && (t->scroll.offered || (t->replay && t->plus_features < 0)))
             t->scroll.enabled = 1;
     } else if (t->prefix == '=' && !t->intermediate && final == 'n' && !t->count && n > 0 && n <= 999999) {
         if (t->scroll.enabled && (!t->frame_decoded || t->scroll.failed || t->scroll.copy || t->scroll.patch_count)) {
@@ -615,6 +651,7 @@ static void ground(st_vt *t, unsigned char c)
 static int pointer_parameters(const st_vt *t)
 {
     if (!t->pointer || t->prefix != '=' || t->intermediate || t->invalid ||
+        (t->plus_features >= 0 && !(t->plus_features & SIXEL_PLUS_CURSOR)) ||
         t->count != 4 || t->params[0] != 1)
         return 0;
     int width = t->params[1], height = t->params[2], x = t->params[3], y = t->params[4];
@@ -636,6 +673,11 @@ void st_vt_enable_xsixel_scroll(st_vt *t)
 void st_vt_enable_rgb24(st_vt *t, int dpi)
 {
     t->rgb_dpi = MAX(48, MIN(768, dpi));
+}
+
+void st_vt_enable_sixel_plus(st_vt *t)
+{
+    t->plus_enabled = 1;
 }
 
 const uint8_t *st_vt_rgb24_pixels(const st_vt *t)
@@ -705,7 +747,8 @@ static int xsixel_size(st_vt *t)
     int rows = t->params[4], columns = t->params[3];
     if (t->invalid || t->intermediate || t->count != 4 || t->params[0] != 1)
         return ST_SIXEL_OK;
-    if (t->replay && t->rgb_negotiated) {
+    if (t->replay && (t->rgb_negotiated ||
+                     (t->plus_features >= 0 && (t->plus_features & SIXEL_PLUS_RESIZE)))) {
         int width = t->params[1], height = t->params[2];
         if (width < 1 || height < 1 || width > XSIXEL_RGB_LIMIT || height > XSIXEL_RGB_LIMIT ||
             rows < 1 || columns < 1 || rows > height || columns > width ||
