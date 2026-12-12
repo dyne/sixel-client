@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MIT -- Exercises the production SDL frontend. */
+/*
+ * Copyright (C) 2026-2027 Dyne.org foundation
+ * Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+/* Exercises the production SDL frontend. */
 #include "sdl/frontend.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #include <stdio.h>

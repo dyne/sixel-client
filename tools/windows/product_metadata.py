@@ -1,5 +1,6 @@
-# Copyright (c) 2026 Dyne.org foundation
-# SPDX-License-Identifier: MIT
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Generate application VERSIONINFO/ICON resources or an Inno Setup include."""
 
 import argparse

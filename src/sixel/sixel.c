@@ -1,3 +1,8 @@
+/*
+ * Copyright (C) 2026-2027 Dyne.org foundation
+ * Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 /* Adapted from graphics_sixel.c,v 1.66 and graphics.c,v 1.142 at xterm pin
  * 5c75ead9a75d4b2e666ca06fa94503b5766ed93f. See docs/decoder-provenance.md.
  */

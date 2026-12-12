@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Native close and resize while an owned loopback peer stalls SSH handshake."""
 import argparse
 import json

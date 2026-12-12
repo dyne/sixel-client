@@ -1,6 +1,7 @@
 {
   "name": "sixel-desktop",
   "description": "Remote Linux desktop over SSH",
+  "license": "GPL-3.0-or-later",
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
   "dependencies": [
     "zlib",

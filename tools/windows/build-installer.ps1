@@ -1,4 +1,6 @@
-# SPDX-License-Identifier: MIT
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 [CmdletBinding(DefaultParameterSetName = 'Build')]
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
@@ -28,7 +30,7 @@ try {
         $ownedStage = Join-Path $Build "installer-stage-$([guid]::NewGuid())"
         $Stage = $ownedStage
         cmake --install $Build --config $Configuration --prefix $Stage
-        Copy-Item -LiteralPath (Join-Path $project LICENSE), (Join-Path $project 'docs/decoder-provenance.md') -Destination $Stage
+        Copy-Item -LiteralPath (Join-Path $project LICENSE), (Join-Path $project COPYING), (Join-Path $project 'docs/decoder-provenance.md') -Destination $Stage
         $licenses = New-Item -ItemType Directory -Path (Join-Path $Stage licenses)
         if ($DependencyShare) {
             $notices = @(Get-ChildItem -Path "$DependencyShare/*/copyright" -File)
@@ -44,7 +46,7 @@ try {
     }
     $Stage = (Resolve-Path -LiteralPath $Stage).Path
     foreach ($required in 'bin/sixel-desktop.exe', 'bin/sixel-desktop-gui.exe',
-                          'share/sixel-desktop/fonts/DejaVuSansMono.ttf', 'LICENSE') {
+                          'share/sixel-desktop/fonts/DejaVuSansMono.ttf', 'LICENSE', 'COPYING') {
         if (-not (Test-Path -LiteralPath (Join-Path $Stage $required) -PathType Leaf)) {
             throw "Required installer input is missing: $required"
         }

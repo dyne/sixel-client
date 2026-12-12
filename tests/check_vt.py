@@ -1,3 +1,6 @@
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Verify product VT host, directional producer events and pinned xterm text/RGB."""
 from datetime import datetime, timezone
 import hashlib

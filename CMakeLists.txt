@@ -1,3 +1,6 @@
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20)
 set(SIXEL_BUILD_VERSION "0.1.0" CACHE STRING "Release version without its v prefix")
 project(sixel-desktop VERSION "${SIXEL_BUILD_VERSION}" LANGUAGES C)
@@ -130,9 +133,10 @@ if(SIXEL_DESKTOP)
     set_source_files_properties(${font_files} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/fonts)
     target_sources(sixel-desktop PRIVATE ${font_files})
     install(TARGETS sixel-desktop BUNDLE DESTINATION .)
-    install(FILES LICENSE DESTINATION "${sixel_resources_dir}/licenses")
+    install(FILES LICENSE COPYING DESTINATION "${sixel_resources_dir}/licenses")
   else()
     install(TARGETS sixel-desktop RUNTIME DESTINATION bin)
+    install(FILES LICENSE COPYING DESTINATION "${sixel_resources_dir}/licenses")
     install(FILES assets/fonts/DejaVuSansMono.ttf assets/fonts/LICENSE.dejavu DESTINATION "${sixel_resources_dir}/fonts")
   endif()
   if(WIN32)

@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MIT -- Test driver for the reusable product host. */
+/*
+ * Copyright (C) 2026-2027 Dyne.org foundation
+ * Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+/* Test driver for the reusable product host. */
 #include "vt/vt.h"
 #include <stdio.h>
 #include <stdlib.h>

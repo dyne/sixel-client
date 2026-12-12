@@ -1,4 +1,6 @@
-# SPDX-License-Identifier: MIT
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$Version,
@@ -169,7 +171,7 @@ $client = Full-Path (Join-Path $defaultPath "bin/$($product.executable)")
 $installedProduct = (Get-Item -LiteralPath $client).VersionInfo
 if ($installedProduct.ProductVersion -cne $Version -or $installedProduct.CompanyName -cne $product.publisher -or
     $installedProduct.ProductName -cne $product.name) { throw 'Unexpected installed client version metadata' }
-foreach ($name in 'LICENSE', 'licenses/sdl3.txt', 'licenses/sdl3-ttf.txt', 'licenses/libssh2.txt',
+foreach ($name in 'LICENSE', 'COPYING', 'licenses/sdl3.txt', 'licenses/sdl3-ttf.txt', 'licenses/libssh2.txt',
                     'licenses/openssl.txt', 'licenses/zlib.txt', 'licenses/xterm-sixel.txt') {
     if (-not (Test-Path -LiteralPath (Join-Path $defaultPath $name) -PathType Leaf)) { throw "Missing installed notice $name" }
 }

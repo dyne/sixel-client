@@ -1,3 +1,6 @@
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 name: Desktop builds and release
 
 on:
@@ -385,7 +388,7 @@ jobs:
           Copy-Item -LiteralPath $fixture -Destination (Join-Path $bin 'sixel-desktop.exe')
           Copy-Item -LiteralPath $fixture -Destination (Join-Path $bin 'sixel-desktop-gui.exe')
           Copy-Item -LiteralPath assets/fonts/DejaVuSansMono.ttf -Destination $fonts
-          Copy-Item -LiteralPath LICENSE -Destination $stage
+          Copy-Item -LiteralPath LICENSE, COPYING -Destination $stage
           ./tools/windows/build-installer.ps1 -Version 0.0.1 -Stage $stage -OutputDirectory $output
           ./tests/check_windows_installer.ps1 -Installer (Join-Path $output 'sixel-desktop-windows-x86_64-setup.exe') -Version 0.0.1 -Fixture
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

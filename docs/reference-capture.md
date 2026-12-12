@@ -13,7 +13,7 @@ Reference programs were built from clean local clones of these commits:
 The headless core adapts source from the xterm pin with its per-file notices
 preserved; see [decoder provenance](decoder-provenance.md). The capture scripts,
 synthetic control streams and generated media are new project fixtures under
-the project MIT license. The si transcripts retain the producer's
+the GNU GPL version 3 or later. The si transcripts retain the producer's
 printed notice: “Sixel-Viz v0.4.0 by Jaromil - Copyright (C) 2026 Dyne.org
 foundation”. These recordings contain no authentication or remote-session data.
 

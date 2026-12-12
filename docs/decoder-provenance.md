@@ -31,8 +31,8 @@ Adapted from xterm snapshot 412 at commit
 https://github.com/xterm-x11/xterm-snapshots. The reference checkout remains
 unchanged. The source files retain the original copyright/permission notices,
 including the restriction on using the copyright holders' names in advertising.
-The repository MIT license covers the new project code and fixtures; the
-retained notices govern the adapted xterm portions.
+The repository's GNU GPL version 3 or later covers the new project code and
+fixtures; the retained notices govern the adapted xterm portions.
 
 | Local file | Reference functions/operations | Changes |
 |---|---|---|
