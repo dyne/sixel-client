@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Capture pinned xterm's drawable RGB pixels and actual PTY replies.
 
 Requires Linux, Xvfb, python-xlib and an already built pinned xterm. No root

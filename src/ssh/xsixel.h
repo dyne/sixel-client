@@ -1,4 +1,8 @@
-/* SPDX-License-Identifier: MIT */
+/*
+ * Copyright (C) 2026-2027 Dyne.org foundation
+ * Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 #ifndef ST_SSH_XSIXEL_H
 #define ST_SSH_XSIXEL_H
 

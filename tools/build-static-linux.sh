@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
 if [[ $# != 3 || ! ${2:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -170,7 +173,7 @@ fi
 
 mkdir -p -- "$stage/share/sixel-desktop/notices"
 notices="$stage/share/sixel-desktop/notices"
-cp -- "$source_root/LICENSE" "$source_root/docs/decoder-provenance.md" "$notices/"
+cp -- "$source_root/LICENSE" "$source_root/COPYING" "$source_root/docs/decoder-provenance.md" "$notices/"
 cp -R -- "$work/notices/"* "$notices/"
 for component in SDL3 SDL3_ttf freetype harfbuzz; do
     cp -R -- "$sdk_prefix/share/licenses/$component" "$notices/"
@@ -184,7 +187,7 @@ while read -r digest url name member destination; do
         tar -xOf "$archive" "$member" > "$notices/$destination"
     fi
 done < "$source_root/tools/static-notices.txt"
-cp -- "$source_root/README.md" "$source_root/LICENSE" "$source_root/docs/linux-delivery.md" "$stage/"
+cp -- "$source_root/README.md" "$source_root/LICENSE" "$source_root/COPYING" "$source_root/docs/linux-delivery.md" "$stage/"
 cp -R -- "$source_root/docs" "$stage/"
 tar -czf "$output/sixel-desktop-linux-$arch.tar.gz" -C "$work" sixel-desktop
 

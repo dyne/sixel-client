@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Run an unchanged producer on a PTY inside xterm; record both byte directions.
 
 Invoked by capture_producers.py, not by fixture replay. Captured replies and

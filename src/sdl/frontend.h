@@ -1,4 +1,8 @@
-/* SPDX-License-Identifier: MIT */
+/*
+ * Copyright (C) 2026-2027 Dyne.org foundation
+ * Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 #ifndef SIXEL_TERM_FRONTEND_H
 #define SIXEL_TERM_FRONTEND_H
 #include "vt/vt.h"

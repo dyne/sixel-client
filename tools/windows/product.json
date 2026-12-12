@@ -7,8 +7,8 @@
   "guiExecutable": "sixel-desktop-gui.exe",
   "binaryDirectory": "bin",
   "silentShortcut": "create",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "licenseFile": "../../LICENSE",
-  "copyright": "Copyright (c) 2026 sixel-desktop contributors",
+  "copyright": "Copyright (C) 2026-2027 Dyne.org foundation",
   "iconFile": null
 }

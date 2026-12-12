@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MIT
+/*
+ * Copyright (C) 2026-2027 Dyne.org foundation
+ * Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+/*
  * Fixture-only control envelope. This is not the product VT host: it positions
  * decoder calls in captured streams, tracks ASCII cursor motion and does not
  * paint text or generate terminal capability replies. */

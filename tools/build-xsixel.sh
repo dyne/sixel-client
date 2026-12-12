@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
 if [[ $# != 2 && $# != 3 ]]; then
@@ -166,6 +169,7 @@ if [[ $# == 3 ]]; then
     mkdir -p -- "$package/licenses"
     cp -- "$work/Xsixel" "$package/"
     cp -- "$source_root/LICENSE" "$package/licenses/sixel-desktop.txt"
+    cp -- "$source_root/COPYING" "$package/licenses/COPYING"
     for source in "$xserver" "$work"/xorgproto-* "$work"/libXau-* "$work"/libXdmcp-* \
                   "$work"/xtrans-* "$work"/xcb-proto-* "$work"/libxcb-* "$work"/libX11-* \
                   "$work"/libxkbfile-* "$work"/libfontenc-* "$work"/libXfont2-* "$work"/libsixel-*; do

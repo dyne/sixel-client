@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Opt-in Linux loopback SSH + native SDL/X11 si/Window Maker acceptance.
 
 Requires explicitly supplied producer/server paths. Never installs packages,

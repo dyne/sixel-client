@@ -72,4 +72,5 @@ C library. The [VT host reference](docs/vt-host.md) covers text, graphics and
 input. For the test fixtures and live desktop checks, see [reference
 captures](docs/reference-capture.md) and [Linux integration tests](docs/linux-workflow.md).
 
-sixel-desktop is available under the [MIT license](LICENSE).
+sixel-desktop is free software under the [GNU GPL version 3 or later](LICENSE)
+(GPLv3+). See [COPYING](COPYING) for the full license text.

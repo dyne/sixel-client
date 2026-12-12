@@ -1,3 +1,6 @@
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the relocated desktop executable, its font, and its SSH socket."""
 from pathlib import Path
 import socket

@@ -1,3 +1,6 @@
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Verify fixture provenance bytes and the portable pixel comparator contract."""
 import hashlib
 import json

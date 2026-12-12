@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MIT
+/*
+ * Copyright (C) 2026-2027 Dyne.org foundation
+ * Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+/*
  * Exact RGB comparison for canonical binary PPM reference crops.
  * This portable fixture utility has no terminal, X11 or SDL dependencies.
  */

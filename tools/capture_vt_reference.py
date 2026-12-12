@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Dyne.org foundation
+# Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Capture VT checkpoints with pinned xterm: printer text, DSR and RGB.
 
 Use an already-built reference and local Xvfb; never connects to a network.

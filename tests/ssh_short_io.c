@@ -1,4 +1,8 @@
-/* SPDX-License-Identifier: MIT */
+/*
+ * Copyright (C) 2026-2027 Dyne.org foundation
+ * Designed, written and maintained by Denis Roio <jaromil@dyne.org>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 /* Test-only syscall shim: a real SSH connection with bounded transfers and
  * recurring EAGAIN, including retries of pending channel writes. */
 #define _GNU_SOURCE
